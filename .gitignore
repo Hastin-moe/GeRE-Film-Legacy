@@ -1,0 +1,10 @@
+.DS_Store
+.venv
+.venv-build
+__pycache__/
+*.pyc
+build/
+dist/
+bench-results/
+*.zip
+*.app/

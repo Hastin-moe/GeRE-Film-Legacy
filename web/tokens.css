@@ -1,0 +1,35 @@
+/* 设计变量（design tokens）：颜色、字体、圆角、阴影。
+   胶片冲印默认采用「现代数字暗房」零色偏中性深灰（#121214 舞台 / #1B1B1F 面板 / 暗房安全灯琥珀金 #D99B52 强调），
+   同时完整支持 data-theme="light" 与一体外壳主题同步。 */
+:root,
+:root[data-theme="dark"]{
+  --bg:#151518;--panel:#1b1b1f;--card:#212126;--fg:#ecebe6;--mut:#95948f;--line:#2b2b31;--soft:#25252b;
+  --acc:#d99b52;--acc-fg:#151310;--amber:#d99b52;--amber-soft:#d99b5222;
+  --g:#3da562;--y:#d99b52;--r:#d6554b;--focus:#5a8dee;--sel:var(--amber);
+  --stage:#121214;--shadow:0 2px 10px #0000004d,0 12px 32px #00000038;
+  --radius-s:7px;--radius:9px;--radius-l:12px;--radius-xl:14px;
+  --font-sans:-apple-system,BlinkMacSystemFont,"Helvetica Neue","Segoe UI","PingFang SC","Hiragino Sans","Microsoft YaHei UI","Microsoft YaHei","Yu Gothic UI","Meiryo",sans-serif;
+  --font-mono:ui-monospace,Menlo,Consolas,monospace;
+}
+:root[data-theme="light"]{
+  --bg:#f4f3ef;--panel:#ffffff;--card:#ffffff;--fg:#1c1c1a;--mut:#716f69;--line:#e2e0da;--soft:#efede8;
+  --acc:#b97728;--acc-fg:#ffffff;--amber:#b97728;--amber-soft:#b977281a;
+  --g:#2f8a4c;--y:#b8860b;--r:#c0392b;--focus:#3b6fd8;--sel:var(--amber);
+  --stage:#e8e6e1;--shadow:0 1px 2px #0000000d,0 8px 24px #00000008;
+}
+/* 按页面语言选字体：中文优先苹方／微软雅黑，日文优先 Hiragino／游ゴシック，避免汉字字形混用 */
+:root:lang(zh-CN){--font-sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue","Microsoft YaHei UI","Microsoft YaHei","Segoe UI",sans-serif}
+:root:lang(ja){--font-sans:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic UI","Yu Gothic","Meiryo","Segoe UI",sans-serif}
+:root:lang(en){--font-sans:-apple-system,BlinkMacSystemFont,"Helvetica Neue","Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif}
+/* 语言切换（通用） */
+.langsel{font:inherit;font-size:12px;color:var(--mut);background:transparent;border:1px solid var(--line);border-radius:var(--radius-s);padding:3px 6px;cursor:pointer;width:auto}
+.langsel:hover{color:var(--fg);background:var(--soft)}
+/* 一体窗口里页头的 照片筛选｜胶片冲印｜照片编辑 切换 */
+.appswitch{display:flex;gap:3px;background:var(--soft);padding:3px;border-radius:9px}
+.appswitch button{font:inherit;font-size:13px;font-weight:600;border:0;background:transparent;color:var(--mut);padding:5px 14px;border-radius:var(--radius-s);cursor:pointer;width:auto}
+.appswitch button.on{background:var(--panel);color:var(--fg);box-shadow:0 1px 2px #0003}
+.appswitch button:not(.on):hover{color:var(--fg)}
+/* 一体窗口里页头高度一致，切换时按钮不跳动 */
+.in-shell header{height:55px;padding:0 20px;box-sizing:border-box}.in-shell header h1{font-size:17px}.in-shell .brand{gap:14px}
+.in-shell .app{height:calc(100% - 55px)}
+@media (max-width:860px){.in-shell .app{height:auto}}

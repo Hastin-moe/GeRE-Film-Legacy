@@ -1,0 +1,101 @@
+# Photo-cull-GeRE-film (Film Lab · `1.0-beta-GeRE`)
+
+Physically based spectral film development for digital photography, powered by **[`spektrafilm`](https://github.com/andreavolpato/spektrafilm)** and accelerated on **Apple Silicon Metal GPU (`MLX`)**.
+
+`Photo-cull-GeRE-film` (`photo_cull_film`, version **`1.0-beta-GeRE`**) is an independent **GNU GPL v3.0** program and standalone macOS app (**`PhotoCullFilm.app`**). It runs standalone in any browser or integrates seamlessly with **[`PhotocullGeRE`](https://github.com/Hastin-moe/Photo-cull-GeRE)** over the open **Protocol v1.1** (`127.0.0.1` HTTP + `plugin-manifest.json`, strictly process-isolated with zero shared code).
+
+> **Attribution — Spectral Film Modeling Powered by `spektrafilm`**:
+> All physical film and paper spectral modeling — negative sensitometry, DIR couplers, emulsion grain statistics, halation, RA-4 / cine print enlarger projection, and scanner color science — is powered by **[spektrafilm](https://github.com/andreavolpato/spektrafilm)** by **Andrea Volpato** (KTH Royal Institute of Technology, Sweden; `GPL-3.0-or-later`, spectral datasets `CC BY-SA 4.0`). `spektrafilm` is installed cleanly from its upstream repository at pinned commit `3bb2c2d` without modifying upstream code. See [LICENSE](LICENSE), [licenses/SPEKTRAFILM_LICENSE.txt](licenses/SPEKTRAFILM_LICENSE.txt), and [licenses/spektrafilm-CITATION.cff](licenses/spektrafilm-CITATION.cff).
+
+---
+
+## Key Features (`1.0-beta-GeRE`)
+
+1. **4-Stage Zero-Chroma-Noise Photochemical Pipeline (`-68.2%` Chroma Noise on 50 MP `.ARW`)**:
+   - **Stage 1 · Pre-Film Metal GPU Luma-Guided RAW Chroma NR (`accel/chroma_nr.py`, default `50%`)**: Signed smooth-log opponent-space two-scale à-trous joint bilateral filter in a fused Metal kernel (`0.278 s` on 50 MP `.ARW`, `< 80 MB` peak GPU memory, bit-exact luminance preservation, `< 0.001` isoluminant red/green edge bleed). Also supports macOS `CIRAWFilter` chroma NR alongside `lensfun` GPU lens correction.
+   - **Stage 2 · Pure Silver-Halide Negative Density Residual Grain (`accel/grain.py`, default `grain_chroma = 0%`)**: Orthogonally projects only the grain residual `Δd = d_grain − d_clean` along each stock's own neutral-gray H&D curve axis, leaving `d_clean` untouched (zero edge color bleed). Default `0%` yields pure zero-chroma-noise silver-halide grain; `15–30%` simulates physical 8 μm dye-cloud lateral diffusion; `100%` reproduces `spektrafilm`'s original independent 3-channel grain. Unified across all 5 processing profiles including CPU float64 `darkroom`.
+   - **Stage 3 · Chroma-Preserving Luminance Scanner Sharpening (`gpu_sim.py` & `cpu_tiled.py`)**: Unsharp mask sharpens luminance only and scales RGB channels proportionally, eliminating the `+33%` chroma noise amplification of naive RGB sharpening.
+
+2. **Apple Silicon Metal GPU Acceleration (`MLX`) & 5 Processing Profiles**:
+   - **20 Film Stocks** (Portra 160/400/800, Ektar 100, Pro 400H, Gold 200, UltraMax 400, C200, X-Tra 400, Vision3 50D/250D/200T/500T, Ektachrome 100, Kodachrome 64, Velvia 100, Provia 100F, etc.) & **8 Print Papers** (Portra/Supra/Ultra Endura, Endura Premier, Crystal Archive Type II, Vision 2383/2393).
+   - **5 Profiles**: `Sports & Documentary`, `Street & Essay` (default), `Portrait Film`, `Landscape Film` (all Metal GPU), and `Darkroom Precision` (exact float64 CPU `spektrafilm` reference).
+   - **Export Formats**: 8-bit JPEG, 10-bit HEIF, and Apple Adaptive **HDR HEIF** (macOS 15+) in Display P3, sRGB, or Adobe RGB with embedded ICC profiles.
+   - **Optical Diffusion Filters**: Glimmerglass, Black Pro-Mist, Pro-Mist, CineBloom (taking lens or enlarger lens, FFT-accelerated on Metal GPU matching CPU to `1e-7`).
+
+3. **Modern 5-Language Digital Darkroom UI (`en`, `zh-CN`, `zh-TW`, `ja`, `ko`)**:
+   - `< 10 ms` 1440P embedded preview on click with sticky **"Develop (1440P)"** primary action (`Enter` / `⌘Enter`).
+   - 34 built-in presets, **Contact Sheet (`C`)** (8 classic stocks rendered in `~0.36 s` on Apple Silicon GPU), **A/B Reference Split (`\`)**, **Lock Meter** (eliminates burst auto-exposure breathing), copy/paste settings (`⌥⌘C`/`⌥⌘V`), batch export, and **100% Full-Resolution Loupe Viewer** (`viewer.html`, synchronized via `/api/view/sync` for `WKWebView` compatibility).
+   - **Zero-Write Camera Card (`DCIM`) Safety**: Redirects edit settings to `~/.photo-cull/card-film-edits/` and exports to `~/Pictures/photo-cull-film-export/`.
+   - **M1 8 GB Adaptive Protection**: Automatically clamps GPU budget (`budget=0.35`, `pipeline=1`) and releases MLX cache after export/contact sheets.
+
+4. **Standalone `PhotoCullFilm.app` Bundle & Protocol v1 Auto-Discovery**:
+   - Builds a self-contained macOS `.app` (`tools/build_mac_app.py` / `Build-Mac-App.command`) bundling Python 3.13, `spektrafilm`, MLX Metal, and `lensfun` (`--selftest 9/9`), writing a portable Protocol v1 manifest (`Contents/Resources/plugin-manifest.json`) automatically discovered by `PhotocullGeRE.app`.
+
+---
+
+## Quick Start (macOS Apple Silicon)
+
+### Run from Source
+1. Double-click **`Install-Film-Env.command`** (installs isolated Python 3.13 via `uv`, dependencies, and pinned `spektrafilm` commit `3bb2c2d`; takes ~3–5 minutes on first run).
+2. Double-click **`Launch-Film-Lab.command`** to open the darkroom UI in your browser (or launch `PhotocullGeRE.app` to use it as an integrated tab).
+
+### Build Standalone `PhotoCullFilm.app`
+Double-click **`Build-Mac-App.command`** or run:
+```bash
+.venv/bin/python tools/build_mac_app.py
+```
+
+### Headless CLI
+```bash
+.venv/bin/python -m photo_cull_film.cli --list
+.venv/bin/python -m photo_cull_film.cli DSC01234.ARW --film kodak_portra_400 --paper kodak_portra_endura --long-edge 4000
+```
+
+### Verification Tests
+```bash
+# Fast stub suite (29 tests, works with any Python 3)
+python3 tests/run.py
+
+# Full real-hardware suite (53 tests: Metal GPU vs CPU parity, grain stats, chroma NR)
+.venv/bin/python tests/run.py --real
+```
+
+---
+
+## Project Structure
+
+```text
+Photo-cull-GeRE-film/
+├── film_desktop.py                # Frozen PhotoCullFilm.app entry point
+├── photo_cull_film/
+│   ├── version.py                 # Version (1.0-beta-GeRE) & pinned spektrafilm commit
+│   ├── engine.py / session.py     # RAW decode, render dispatch, 1440P cache, export queue
+│   ├── server.py / plugin.py      # 127.0.0.1 HTTP API (/api/view/sync) & Protocol v1.1 manifest
+│   ├── stocks.py / presets.py     # 20 films, 8 papers, 34 built-in presets
+│   ├── export.py / icc.py         # JPEG / 10-bit HEIF / HDR HEIF & ICC profile generation
+│   └── accel/                     # Apple Silicon MLX Metal & photochemical acceleration
+│       ├── chroma_nr.py           # Fused Metal luma-guided edge-preserving RAW chroma NR
+│       ├── grain.py               # Pure silver-halide CMY density residual grain & dye clouds
+│       ├── gpu_sim.py / mx_ops.py # Metal GPU pipeline matching spektrafilm math
+│       ├── kernels.py             # Custom Metal & numba kernels (recursive Gaussian, Poisson)
+│       ├── cpu_tiled.py           # Multiprocess exact float64 CPU fallback
+│       ├── diffusion.py           # FFT optical diffusion filters
+│       ├── apple_raw.py           # Core Image CIRAWFilter bridge
+│       └── hw.py                  # Apple Silicon memory/pipeline profiling & cache control
+├── web/                           # 5-language darkroom UI (index.html, viewer.html, app.js, i18n.js)
+├── packaging/                     # PhotoCullFilm.app icon & PyInstaller spec
+├── tools/                         # setup_env.py, build_mac_app.py, bench.py, export_selftest.py
+├── tests/                         # 29 stub tests + 53 --real Metal/spektrafilm tests
+├── LICENSE                        # GNU GPL v3.0
+└── licenses/                      # Verbatim spektrafilm CC BY-SA 4.0 license & CITATION.cff
+```
+
+---
+
+## Licensing & GPLv3 Boundary
+
+- **This Repository**: Licensed under **GNU General Public License v3.0 or later** ([LICENSE](LICENSE)).
+- **`spektrafilm` Code**: GNU GPL v3.0 (`© Andrea Volpato`, https://github.com/andreavolpato/spektrafilm). Installed from upstream; not vendored in this source repository.
+- **`spektrafilm` Profiles & LUTs**: **CC BY-SA 4.0** ([licenses/SPEKTRAFILM_LICENSE.txt](licenses/SPEKTRAFILM_LICENSE.txt), unmodified).
+- **MLX (`ml-explore/mlx`)**: MIT License (`© Apple`), compatible with GPLv3.
+- **Relationship with `PhotocullGeRE` (`Photo-cull-GeRE`)**: `PhotocullGeRE` is a separate proprietary application by the same author. Both programs run in isolated processes with independent environments and communicate strictly via local HTTP and Protocol v1.1 (`Mere Aggregation` when bundled side-by-side).

@@ -1,0 +1,152 @@
+/* 胶片冲印「现代数字暗房」界面样式。颜色、字体均通过 tokens.css 变量控制，零外部资源。 */
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:14px/1.5 var(--font-sans)}
+a{color:inherit}
+header{display:flex;align-items:center;justify-content:space-between;padding:10px 18px;border-bottom:1px solid var(--line);background:var(--panel);height:54px}
+header h1{margin:0;font-size:17px;letter-spacing:.01em}
+.brand{display:flex;align-items:center;gap:10px}.ver{font-size:12px;color:var(--mut)}
+.pill{font-size:12px;padding:3px 10px;border-radius:99px;background:var(--soft);color:var(--mut)}
+.pill.run{background:#3b6fd826;color:var(--focus)}.pill.err{background:#c0392b28;color:var(--r)}.pill.ok{background:#2f8a4c26;color:var(--g)}
+.banner{padding:10px 18px;background:#b8860b1f;border-bottom:1px solid var(--line);font-size:13px;white-space:pre-wrap}
+.banner code{font-family:var(--font-mono);background:var(--soft);padding:1px 6px;border-radius:5px}
+.hidden{display:none!important}
+.app{display:grid;grid-template-columns:256px 1fr 340px;height:calc(100% - 54px);transition:grid-template-columns .15s}
+.app.hide-left{grid-template-columns:0 1fr 340px}.app.hide-left #leftRail{overflow:hidden;border:0;padding:0;opacity:0;pointer-events:none}
+.app.hide-right{grid-template-columns:256px 1fr 0}.app.hide-right #rightRail{overflow:hidden;border:0;padding:0;opacity:0;pointer-events:none}
+.app.hide-left.hide-right{grid-template-columns:0 1fr 0}
+/* 暗房专注全屏模式（F） */
+body.darkroom-focus header{display:none}
+body.darkroom-focus .app{height:100%;grid-template-columns:0 1fr 0!important}
+body.darkroom-focus #leftRail,body.darkroom-focus #rightRail{display:none}
+body.darkroom-focus .bar{display:none}
+body.darkroom-focus .focus-exit{display:inline-flex!important}
+.focus-exit{position:absolute;top:14px;right:16px;z-index:4;background:var(--panel);border:1px solid var(--line);color:var(--fg);padding:5px 12px;border-radius:99px;font-size:12px;box-shadow:var(--shadow)}
+.in-shell #themeBtn{display:none}
+aside{overflow:auto;background:var(--panel);border-right:1px solid var(--line)}
+aside.panel{border-right:0;border-left:1px solid var(--line);padding:0 14px 20px}
+.folder{display:flex;gap:6px;padding:10px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--panel);z-index:2}
+input[type=text],select{font:inherit;font-size:13px;width:100%;padding:6px 8px;border:1px solid var(--line);border-radius:var(--radius-s);background:var(--card);color:var(--fg)}
+button{font:inherit;font-size:13px;padding:6px 12px;border:1px solid var(--line);border-radius:var(--radius-s);background:var(--card);color:var(--fg);cursor:pointer;white-space:nowrap}
+button:hover{background:var(--soft)}button:disabled{opacity:.42;cursor:default}
+button.primary{background:var(--acc);color:var(--acc-fg);border-color:var(--acc);width:100%;padding:9px;font-weight:600}
+button.primary:hover:not(:disabled){filter:brightness(1.07)}
+button.ghost{border-style:dashed;color:var(--mut);background:transparent;margin-top:8px}
+button.ghost:hover:not(:disabled){color:var(--fg);background:var(--soft)}
+button.ghost.tight{margin-top:0;padding:4px 10px;font-size:12px;border-style:solid}
+.icon-btn{padding:4px 8px!important;min-width:28px;font-size:13px!important}
+/* 精选卷轴与存储卡保护条 */
+.reel-bar{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line);background:var(--bg)}
+.reel-tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:var(--soft);padding:3px;border-radius:8px}
+.reel-tabs button{border:0;background:transparent;color:var(--mut);font-size:12px;padding:4px 6px;border-radius:6px;font-weight:500}
+.reel-tabs button.on{background:var(--panel);color:var(--fg);box-shadow:0 1px 2px #0003}
+.card-badge{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--amber);background:var(--amber-soft);border:1px solid var(--amber);padding:2px 8px;border-radius:99px;width:fit-content}
+.list{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px}
+.item{border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;cursor:pointer;background:var(--soft);position:relative;transition:border-color .12s}
+.item:hover{border-color:var(--mut)}
+.item.on{border-color:var(--sel);box-shadow:0 0 0 1px var(--sel)}
+.item img{display:block;width:100%;aspect-ratio:3/2;object-fit:cover;background:var(--stage)}
+.item span{display:block;font-size:11px;padding:3px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item i{position:absolute;top:5px;right:5px;width:8px;height:8px;border-radius:50%;background:var(--g);box-shadow:0 0 0 1px #0006}
+.item .score-tag{position:absolute;top:4px;left:4px;font-size:10px;font-weight:600;padding:1px 5px;border-radius:4px;background:#121214cc;color:var(--amber);border:1px solid #d99b5266}
+.pad{padding:0 4px;grid-column:1/-1}
+main{display:flex;flex-direction:column;min-width:0;background:var(--stage)}
+.bar,.foot{display:flex;align-items:center;gap:8px;padding:7px 12px;background:var(--panel);font-size:12.5px}
+.bar{border-bottom:1px solid var(--line)}.foot{border-top:1px solid var(--line)}
+.nav-strip{display:inline-flex;align-items:center;gap:6px;margin-right:4px;white-space:nowrap;flex-shrink:0}
+#idxInfo{white-space:nowrap;font-variant-numeric:tabular-nums}
+.sp{flex:1}.mut{color:var(--mut)}
+.stage{flex:1;position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden;padding:18px;background:var(--stage)}
+.stage img{max-width:100%;max-height:100%;object-fit:contain;box-shadow:var(--shadow);transition:opacity .15s}
+.stage img.stale{opacity:.65}
+.busy{position:absolute;top:14px;right:16px;font-size:12px;background:var(--panel);border:1px solid var(--line);padding:5px 12px;border-radius:99px;box-shadow:var(--shadow);z-index:3}
+/* 独立暗房欢迎卡 */
+.welcome-card{max-width:540px;width:100%;text-align:center;color:var(--mut);background:var(--panel);border:1px solid var(--line);border-radius:var(--radius-xl);padding:28px 26px;box-shadow:var(--shadow)}
+.welcome-card h2{color:var(--fg);margin:6px 0 10px;font-size:20px}
+.w-eyebrow{font-size:11px;letter-spacing:.12em;color:var(--amber);font-weight:600}
+.w-actions{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin:16px 0 12px}
+.w-actions button{width:auto;min-width:168px;margin-top:0}
+.w-recent{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin:10px 0}
+.w-recent button{font-size:12px;padding:4px 10px;border-radius:99px;background:var(--soft);color:var(--fg);max-width:240px;overflow:hidden;text-overflow:ellipsis}
+.w-hw{font-size:12px;color:var(--mut);background:var(--soft);display:inline-block;padding:4px 12px;border-radius:99px;margin:8px 0 6px}
+/* 右侧置顶「冲印」控制条 + 4 段式控制舱页签 */
+.dev-top{position:sticky;top:0;z-index:3;background:var(--panel);margin:0 -14px 4px;padding:12px 14px 8px;border-bottom:1px solid var(--line)}
+.dev-btn{font-size:14px;padding:10px 12px;letter-spacing:.02em;transition:background .15s,border-color .15s,color .15s}
+.dev-btn.done{background:var(--soft);color:var(--fg);border-color:var(--line);font-weight:500}
+.dev-btn.done:hover{border-color:var(--acc)}
+.dev-sub{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px}
+.dev-sub .hint{margin:0;line-height:1.35;font-size:11.5px}
+.dev-auto{font-size:11.5px;color:var(--mut);white-space:nowrap;flex-shrink:0}
+.ptabs{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin-top:9px;background:var(--bg);padding:3px;border-radius:9px;border:1px solid var(--line)}
+.ptabs button{border:0;background:transparent;color:var(--mut);font-size:12px;padding:5px 4px;border-radius:6px;font-weight:600}
+.ptabs button.on{background:var(--card);color:var(--amber);box-shadow:0 1px 2px #0003}
+.ptabs button:not(.on):hover{color:var(--fg)}
+.tab-pane{padding-top:4px}
+.pane-tip{font-size:11.5px;color:var(--mut);background:var(--soft);border-left:2px solid var(--amber);padding:6px 9px;border-radius:0 6px 6px 0;margin:8px 0 4px}
+.pane-tip.fast{border-left-color:var(--g)}
+.stage-mode{position:absolute;top:14px;left:50%;transform:translateX(-50%);font-size:12px;background:var(--panel);border:1px solid var(--line);padding:5px 14px;border-radius:99px;box-shadow:var(--shadow);pointer-events:none;z-index:2;white-space:nowrap;color:var(--fg)}
+/* 档位胶囊 & 胶卷色标卡片 */
+.tier-pills{display:grid;grid-template-columns:repeat(2,1fr);gap:6px;margin-bottom:6px}
+.tier-pills button{font-size:12px;padding:6px 8px;text-align:left;border-radius:7px;background:var(--card);color:var(--mut);border:1px solid var(--line)}
+.tier-pills button.on{border-color:var(--amber);background:var(--amber-soft);color:var(--fg);font-weight:600}
+.stock-cards{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px}
+.stock-card{display:flex;align-items:center;gap:6px;padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:var(--card);cursor:pointer;text-align:left;min-width:0}
+.stock-card:hover{border-color:var(--mut)}
+.stock-card.on{border-color:var(--amber);background:var(--amber-soft)}
+.stock-dot{width:9px;height:9px;border-radius:50%;flex:0 0 9px}
+.stock-card b{display:block;font-size:11.5px;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stock-card small{display:block;font-size:10px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stock-select{margin-top:2px}
+/* 色温 / 色调视觉轨道提示 */
+.sl-cct input[type=range]{background:linear-gradient(90deg,#5a8dee,#888,#e5a24a);height:5px;border-radius:99px;-webkit-appearance:none;appearance:none;margin:6px 0}
+.sl-tint input[type=range]{background:linear-gradient(90deg,#4eb578,#888,#d465a7);height:5px;border-radius:99px;-webkit-appearance:none;appearance:none;margin:6px 0}
+.sl-cct input[type=range]::-webkit-slider-thumb,.sl-tint input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:var(--fg);border:2px solid var(--panel);cursor:pointer}
+section{padding:10px 0;border-bottom:1px solid var(--line)}
+.ct{font-size:11.5px;font-weight:700;letter-spacing:.05em;color:var(--mut);margin:2px 0 8px;text-transform:uppercase}
+.field{display:flex;flex-direction:column;gap:4px;margin:6px 0}.field label{font-size:12px;color:var(--mut)}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.hint{font-size:12px;color:var(--mut);margin:4px 0}
+.chk{display:flex;gap:8px;align-items:center;margin:6px 0;cursor:pointer;font-size:13px}.chk.inline{margin:0}
+.sl{margin:8px 0}.sl .h{display:flex;justify-content:space-between;font-size:12px;color:var(--mut)}
+.sl .h b{font-weight:500;color:var(--fg);font-variant-numeric:tabular-nums;cursor:pointer}
+.sl input{width:100%;accent-color:var(--acc)}
+.sl.off{opacity:.4}
+.job{font-size:12px;border:1px solid var(--line);border-radius:var(--radius-s);padding:7px 9px;margin-top:6px;background:var(--card)}
+.job .st{float:right;color:var(--mut)}.job.done .st{color:var(--g)}.job.error .st{color:var(--r)}
+.job a{cursor:pointer;text-decoration:underline;color:var(--amber)}
+.credit{margin-top:14px}
+@media (max-width:1000px){.app{grid-template-columns:1fr;height:auto}aside{border:0}}
+/* 性能 */
+#perfBox>summary{cursor:pointer;list-style:none}#perfBox>summary::-webkit-details-marker{display:none}
+#perfBox>summary::after{content:" ▸";font-weight:400}#perfBox[open]>summary::after{content:" ▾"}
+#perfBox .adv>summary{cursor:pointer;margin:6px 0}#perfInfo{line-height:1.6}#perfInfo .err{color:var(--r)}
+#perfBox input[type=number]{width:100%}
+/* 放大查看（独立窗口） */
+.viewer-page{display:flex;flex-direction:column;height:100%;overflow:hidden}
+.viewer-page header{flex:0 0 auto}
+.viewer-stage{flex:1;position:relative;overflow:hidden;background:var(--stage);cursor:grab;touch-action:none;user-select:none}
+.viewer-stage.dragging{cursor:grabbing}
+.viewer-stage #vtile{position:absolute;display:block;max-width:none;max-height:none;box-shadow:var(--shadow);pointer-events:none;image-rendering:auto}
+.viewer-empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:var(--mut);padding:24px;pointer-events:none}
+.viewer-empty h2{color:var(--fg);margin:0 0 8px}
+.viewer-foot{flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:8px 14px;background:var(--panel);border-top:1px solid var(--line);font-size:12px}
+.viewer-stale{position:absolute;left:50%;top:14px;transform:translateX(-50%);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 14px;font-size:13px;box-shadow:var(--shadow);pointer-events:none}
+.viewer-stage.stale #vtile{opacity:.55}
+.viewer-page header select.tight,.viewer-page header .chk.tight{margin-right:6px;font-size:12px}
+.viewer-page header .chk{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.viewer-page header .pill,.viewer-page header button{white-space:nowrap}
+.viewer-page header select.tight{width:auto;min-width:104px;flex:0 0 auto}
+.presetbtns{display:flex;gap:6px;flex-wrap:wrap}.presetbtns button{flex:1 1 auto;min-width:0}
+.sl.stepped .h b{color:var(--amber)}
+/* 暗房留样对照 & 接触印相 */
+button.ghost.tight.active{border-style:solid;border-color:var(--acc);color:var(--fg);background:var(--amber-soft)}
+.ab-badge{position:absolute;top:14px;left:16px;font-size:12px;background:var(--panel);border:1px solid var(--acc);padding:4px 12px;border-radius:99px;box-shadow:var(--shadow);pointer-events:none;z-index:2}
+.contact-overlay{position:absolute;inset:0;background:var(--stage);display:flex;flex-direction:column;z-index:3;overflow:hidden}
+.contact-head{display:flex;align-items:center;gap:10px;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line);font-size:13px}
+.contact-head select.tight{width:auto;min-width:170px}
+.contact-grid{flex:1;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px;padding:16px;align-content:start}
+.contact-card{border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);overflow:hidden;cursor:pointer;transition:transform .12s,border-color .12s;display:flex;flex-direction:column}
+.contact-card:hover{transform:translateY(-2px);border-color:var(--acc)}
+.contact-card img{width:100%;aspect-ratio:3/2;object-fit:contain;background:#0e0e10;display:block}
+.contact-card .meta{padding:8px 10px;font-size:12px;line-height:1.45}
+.contact-card .meta b{display:block;font-size:13px;color:var(--fg)}
+.contact-card .meta .sub{color:var(--mut);font-size:11px;display:block;margin-top:2px}

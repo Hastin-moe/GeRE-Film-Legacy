@@ -1,0 +1,220 @@
+<!doctype html><html lang="zh-CN" data-theme="dark"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>胶片冲印 · Film Lab</title>
+<link rel="stylesheet" href="/static/tokens.css?v=__VER__">
+<link rel="stylesheet" href="/static/app.css?v=__VER__">
+</head><body>
+<header>
+ <div class="brand">
+  <h1>胶片冲印</h1>
+  <span class="ver">photo-cull-film __VER__</span>
+  <span class="ver" id="sfver"></span>
+ </div>
+ <div class="brand" id="hright">
+  <select id="langSel" class="tight hdr-btn" title="界面语言 / Language">
+   <option value="zh-CN">简体中文</option>
+   <option value="zh-TW">繁體中文</option>
+   <option value="en">English</option>
+   <option value="ja">日本語</option>
+   <option value="ko">한국어</option>
+  </select>
+  <button type="button" class="ghost tight hdr-btn" id="focusBtn" title="暗房专注模式：隐藏左右栏与页头（F）">暗房专注</button>
+  <button type="button" class="ghost tight hdr-btn" id="themeBtn" title="切换暗房深色／浅色主题">浅色</button>
+  <span class="pill" id="pill">就绪</span>
+ </div>
+</header>
+<div class="banner hidden" id="banner"></div>
+<div class="app" id="appGrid">
+ <aside class="files" id="leftRail">
+  <div class="folder"><input type="text" id="folder" placeholder="照片文件夹路径" spellcheck="false"><button id="pick">选择…</button></div>
+  <div class="reel-bar hidden" id="reelBar">
+   <div class="reel-tabs">
+    <button type="button" id="reelBatchBtn" class="on">精选卷轴</button>
+    <button type="button" id="reelFolderBtn">完整文件夹</button>
+   </div>
+   <span class="card-badge hidden" id="cardBadge" title="相机存储卡（DCIM）只读保护：设置与导出均重定向至本机，绝不向存储卡写入">存储卡只读保护</span>
+  </div>
+  <div class="list" id="list"><p class="hint pad">选一个照片文件夹，或从照片筛选一键送入精选卷轴。RAW（ARW／DNG／RAF…）宽容度最佳。</p></div>
+ </aside>
+ <main>
+  <div class="bar">
+   <button type="button" class="ghost tight icon-btn" id="toggleLeft" title="折叠／展开左侧胶卷栏（[）">◧</button>
+   <span id="title" class="mut">没有打开照片</span>
+   <span class="sp"></span>
+   <button type="button" class="ghost tight" id="contactBtn" disabled title="暗房接触印相：用当前照片并排预览多组预设或经典胶卷（C）">接触印相</button>
+   <button type="button" class="ghost tight" id="abBtn" disabled title="把当前冲印画面锁为留样 A；按住此按钮或 \ 键对比，双击清除">留样对照</button>
+   <button type="button" class="ghost tight" id="viewer" disabled title="按原图分辨率查看局部（Z）">放大查看</button>
+   <label class="chk inline" title="在 1440P 预览下模拟颗粒（G）"><input type="checkbox" id="pgrain"><span>颗粒</span></label>
+   <button type="button" class="ghost tight icon-btn" id="toggleRight" title="折叠／展开右侧控制舱（]）">◨</button>
+  </div>
+  <div class="stage" id="stage">
+   <div class="empty welcome-card" id="empty">
+    <div class="w-eyebrow">MODERN DARKROOM · PHOTO-CULL-FILM __VER__</div>
+    <h2>暗房就绪 · 胶片冲印</h2>
+    <p>从左边选一张照片先看 1440P 原片快览，选好胶卷与参数后点右上「冲印」生成光谱模拟预览。<br>模拟链路：拍摄（负片曝光）→ 冲洗 → 放大机印放 → 扫描。</p>
+    <div class="w-actions">
+     <button type="button" class="primary" id="welcomePick">打开照片文件夹…</button>
+     <button type="button" class="ghost hidden" id="welcomeBatch">载入照片工具最近的精选</button>
+    </div>
+    <div class="w-recent hidden" id="welcomeRecent"></div>
+    <div class="w-hw" id="welcomeHw">正在检测硬件与胶片光谱库…</div>
+    <p class="hint">胶片模拟由 <a href="https://github.com/andreavolpato/spektrafilm" target="_blank" rel="noopener">spektrafilm</a>（Andrea Volpato）提供，按厂商数据手册的光谱数据计算。</p>
+   </div>
+   <img id="pv" alt="" class="hidden">
+   <div class="stage-mode hidden" id="stageMode"></div>
+   <div class="ab-badge hidden" id="abBadge">留样 A</div>
+   <button type="button" class="focus-exit hidden" id="focusExit" title="退出暗房专注模式（F / Esc）">退出暗房专注（F）</button>
+   <div class="contact-overlay hidden" id="contactBox">
+    <div class="contact-head">
+     <b>暗房接触印相（同图小样对比）</b>
+     <select id="contactScope" class="tight">
+      <option value="tier">当前档位预设</option>
+      <option value="stocks">8 款经典胶卷（保持当前曝光与滤色）</option>
+      <option value="mine">我的预设</option>
+     </select>
+     <span class="hint" id="contactInfo">点选任一小样即可套用</span>
+     <span class="sp"></span>
+     <button type="button" class="ghost tight" id="contactClose">关闭（Esc）</button>
+    </div>
+    <div class="contact-grid" id="contactGrid"></div>
+   </div>
+   <div class="busy hidden" id="busy">1440P 冲印中…</div>
+  </div>
+  <div class="foot">
+   <div class="nav-strip">
+    <button type="button" class="ghost tight" id="prevBtn" disabled title="上一张（←）">←</button>
+    <span id="idxInfo" class="mut">0 / 0</span>
+    <button type="button" class="ghost tight" id="nextBtn" disabled title="下一张（→）">→</button>
+   </div>
+   <span id="info" class="mut"></span>
+   <span class="sp"></span>
+   <span id="ms" class="mut"></span>
+  </div>
+ </main>
+ <aside class="panel" id="rightRail">
+  <section class="dev-top" id="devBar">
+   <button type="button" id="developBtn" class="primary dev-btn" disabled title="按当前胶片与参数生成 1440P（长边 2560）缩略渲染预览（快捷键：回车 / ⌘回车）">冲印（1440P 渲染）</button>
+   <div class="dev-sub">
+    <span class="hint" id="devHint">点选照片先看快览，点「冲印」再渲染</span>
+    <label class="chk inline dev-auto" title="开启后：当前照片点过一次「冲印」后，改滑块也会自动刷新；换新照片仍只看快览不自动渲染"><input type="checkbox" id="autoDev"><span>自动刷新</span></label>
+   </div>
+   <div class="ptabs" id="panelTabs" role="tablist">
+    <button type="button" data-tab="stock" class="on" title="选卷与预设（1）">1 选卷</button>
+    <button type="button" data-tab="film" title="曝光与负片（2）">2 负片</button>
+    <button type="button" data-tab="enlarger" title="放大机与柔光（3）">3 放大</button>
+    <button type="button" data-tab="export" title="导出与硬件（4）">4 导出</button>
+   </div>
+  </section>
+
+  <!-- 页签 1：选卷与预设 -->
+  <div class="tab-pane" data-pane="stock">
+   <section><p class="ct">处理档位</p>
+    <div class="tier-pills" id="tierPills"></div>
+    <div class="field hidden"><select id="tier"></select></div>
+    <span class="hint" id="tierNote"></span>
+   </section>
+   <section><p class="ct">预设</p>
+    <div class="field"><select id="preset"></select><span class="hint" id="presetNote"></span></div>
+    <div class="row2 presetbtns"><button class="ghost" id="presetSave" title="把当前设置存成我的预设">另存为…</button><button class="ghost" id="presetImport" title="导入 .pcfilm 预设文件">导入</button><button class="ghost" id="presetExport" title="把选中的预设导出成 .pcfilm 文件">导出</button><button class="ghost" id="presetDel" title="删除选中的我的预设">删除</button></div>
+    <input type="file" id="presetFile" accept=".pcfilm,application/json" class="hidden">
+   </section>
+   <section><p class="ct">胶片与相纸</p>
+    <div class="field"><label>胶片（色标快选）</label>
+     <div class="stock-cards" id="filmCards"></div>
+     <select id="film" class="stock-select"></select>
+     <span class="hint" id="filmNote"></span>
+    </div>
+    <div class="field"><label>相纸</label><select id="paper"></select><span class="hint" id="paperNote"></span></div>
+   </section>
+  </div>
+
+  <!-- 页签 2：曝光与负片 -->
+  <div class="tab-pane hidden" data-pane="film">
+   <div class="pane-tip">修改本页参数会重新计算负片感光与冲洗；调整后按「冲印」或回车更新。</div>
+   <section><p class="ct">拍摄</p>
+    <div class="row2" style="align-items:center">
+     <label class="chk" style="margin:0"><input type="checkbox" id="auto_exposure"><span>自动曝光</span></label>
+     <button type="button" class="ghost tight" id="lockAeBtn" disabled title="将当前照片的自动测光值锁定为固定曝光档位，复制粘贴到同组连拍时消除画面忽明忽暗的呼吸感">锁定当前测光</button>
+    </div>
+    <div class="field"><label>测光</label><select id="ae_method"><option value="center_weighted">中央重点</option><option value="matrix">矩阵</option><option value="multi_zone">多区</option></select></div>
+    <div class="sl" data-k="exposure_ev" data-step="0.1" data-label="曝光补偿" data-unit=" 档"></div>
+    <div class="field"><label>底片画幅</label><select id="format"><option value="135">135（35 毫米）</option><option value="120">120（中画幅）</option><option value="4x5">4×5 页片</option></select>
+     <span class="hint">画幅越大，颗粒和光晕相对画面越细</span></div>
+   </section>
+   <section><p class="ct">负片冲洗</p>
+    <div class="sl" data-k="couplers" data-step="0.05" data-label="成色剂（饱和度、局部反差）"></div>
+    <label class="chk"><input type="checkbox" id="grain"><span>颗粒</span></label>
+    <div class="sl" data-k="grain_size" data-step="0.05" data-label="颗粒大小" data-unit="×"></div>
+    <div class="sl" data-k="grain_chroma" data-step="0.05" data-label="颗粒彩噪（0% 纯银盐）" title="0% = 纯银盐亮度颗粒（零彩色杂点，更像真实胶片）；15%～30% = 柔和物理染料云；100% = 原版独立三通道彩粒"></div>
+    <div class="field"><label>颗粒模型</label><select id="grain_model"><option value="emulsion">乳剂固定（推荐）</option><option value="classic">经典随机</option></select>
+     <span class="hint" id="grainNote"></span></div>
+    <label class="chk"><input type="checkbox" id="halation"><span>光晕（亮部周围的红晕）</span></label>
+    <div class="sl" data-k="halation_amount" data-step="0.05" data-label="光晕强度" data-unit="×"></div>
+   </section>
+  </div>
+
+  <!-- 页签 3：放大机、柔光与 RAW -->
+  <div class="tab-pane hidden" data-pane="enlarger">
+   <div class="pane-tip fast">放大机与扫描参数命中负片缓存，重算极快（约 60–110 ms）。</div>
+   <section id="enlargerBox"><p class="ct">放大机</p>
+    <div class="sl" data-k="print_exposure" data-step="0.05" data-label="相纸曝光（印深／印浅）" data-unit="×"></div>
+    <div class="sl sl-cct" data-k="cct_shift" data-step="1" data-label="色温（＋更暖，－更冷）" data-unit=" mired" title="沿黑体色温方向偏色：暖 = 黄为主带一点品红（琥珀色），20 mired 约等于 1/8 色温纸"></div>
+    <div class="sl sl-tint" data-k="tint_shift" data-step="1" data-label="色调（＋偏品红，－偏绿）" title="只改绿–品红，用来修荧光灯、LED 偏绿"></div>
+    <div class="sl rawf" data-k="y_shift" data-step="1" data-label="黄滤色 CC（直接调放大机，加滤色照片偏蓝）"></div>
+    <div class="sl rawf" data-k="m_shift" data-step="1" data-label="品红滤色 CC（直接调放大机，加滤色照片偏绿）"></div>
+    <div class="sl" data-k="preflash" data-step="0.005" data-label="预闪（保留高光）"></div>
+   </section>
+   <section><p class="ct">柔光镜</p>
+    <div class="field"><label>位置</label><select id="diffusion"><option value="off">不加</option><option value="camera">镜头前（拍摄时）</option><option value="enlarger">放大机镜头下（印放时）</option></select><span class="hint" id="diffNote"></span></div>
+    <div class="field"><label>型号</label><select id="diff_family"><option value="glimmerglass">Glimmerglass（细腻，几乎不损失清晰度）</option><option value="black_pro_mist">Black Pro-Mist（光晕集中，暗部不发灰）</option><option value="pro_mist">Pro-Mist（柔和朦胧，粉彩感）</option><option value="cinebloom">CineBloom（大范围光晕，复古）</option></select></div>
+    <div class="sl" data-k="diff_strength" data-step="0.125" data-label="强度（档：1/8～2）"></div>
+    <div class="sl" data-k="diff_warmth" data-step="0.05" data-label="光晕冷暖（＋更暖，－更冷）"></div>
+   </section>
+   <section><p class="ct">扫描与 RAW</p>
+    <label class="chk"><input type="checkbox" id="sharpen"><span>扫描锐化</span></label>
+    <div class="field"><label>RAW 白平衡</label><select id="wb"><option value="as_shot">相机记录</option><option value="daylight">日光</option><option value="tungsten">钨丝灯</option></select></div>
+    <label class="chk"><input type="checkbox" id="lens_correction"><span>镜头校正（lensfun）</span></label>
+    <div class="sl" data-k="raw_chroma_nr" data-step="0.05" data-label="RAW 去彩噪（保边不损细节）" title="在进入胶片模拟前消除 RAW 暗部传感器彩噪，严格保持亮度锐度与锐利色边（仅对 RAW 生效）"></div>
+    <div class="field"><label>RAW 解码（导出）</label><select id="raw_decode"></select><span class="hint" id="decodeNote"></span></div>
+    <div class="row2"><button id="copySet" class="ghost" disabled title="复制当前照片的冲印设置（⌥⌘C）">复制设置</button><button id="pasteSet" class="ghost" disabled title="把复制的设置粘贴到当前照片并记下（⌥⌘V）">粘贴设置</button></div>
+    <button id="reset" class="ghost" style="width:100%">全部恢复默认</button>
+   </section>
+  </div>
+
+  <!-- 页签 4：导出与暗房硬件 -->
+  <div class="tab-pane hidden" data-pane="export">
+   <section><p class="ct">导出成品</p>
+    <div class="row2"><div class="field"><label>格式</label><select id="fmt"><option value="jpeg">JPEG（8 位）</option><option value="heif">HEIF（10 位）</option></select></div>
+     <div class="field"><label>尺寸</label><select id="edge"><option value="2048">长边 2048</option><option value="4000" selected>长边 4000</option><option value="6000">长边 6000</option><option value="0">原尺寸（很慢）</option></select></div></div>
+    <div class="field"><label>色彩空间</label><select id="space"><option value="p3">Display P3（推荐，苹果设备的屏幕）</option><option value="srgb">sRGB（网页、旧设备）</option><option value="adobe">Adobe RGB（印刷）</option></select><span class="hint" id="fmtNote"></span></div>
+    <button id="export" class="primary" disabled title="将当前照片送入后台导出队列（⌘E）">导出这张</button>
+    <button id="exportBatch" class="ghost" style="width:100%" disabled title="把当前列表里所有带绿点（已调过设置）的照片按各自的设置送入后台导出流水线">批量导出已调照片</button>
+    <p class="hint" id="exportNote">导出到照片旁边的 photo-cull-film-export 文件夹，带颗粒和全部效果，在后台逐张处理。相机存储卡自动重定向至本机「图片」目录。</p>
+    <div id="jobs"></div>
+   </section>
+   <section><details id="perfBox" open><summary class="ct">硬件与性能</summary>
+    <p class="hint" id="perfInfo">检测中…</p>
+    <div class="field"><label>档位</label><select id="perfProfile"></select>
+     <span class="hint">只影响速度和内存占用，不影响出片效果（8GB 内存默认启用省内存保护）</span></div>
+    <details class="adv"><summary class="hint">高级</summary>
+     <div class="field"><label>计算</label><select id="perfBackend"><option value="">自动（有 Apple GPU 就用 GPU）</option><option value="cpu">只用 CPU（spektrafilm 原版）</option></select></div>
+     <div class="field"><label>逐像素分块（像素）</label><input type="number" id="perfBand" min="65536" step="65536" placeholder="自动"></div>
+     <div class="field"><label>导出流水线</label><select id="perfPipe"><option value="">自动</option><option value="1">1（一张一张依次做）</option><option value="2">2</option><option value="3">3（读、算、写同时进行）</option></select></div>
+     <div class="row2"><button class="ghost" id="perfApply">应用</button><button class="ghost" id="perfCal">重新校准</button></div>
+     <label class="chk"><input type="checkbox" id="fast_lut"><span>体育纪实档：极速近似（实验）<small class="hint" style="display:block">印放和扫描的逐像素计算改用预先算好的 3D 查找表，颗粒仍精确计算；颜色和精确算法有很小的差别。开柔光镜（放大机）时自动不用。只在体育纪实档生效。</small></span></label>
+    </details>
+    <details class="adv" id="cacheBox"><summary class="hint">磁盘缓冲区</summary>
+     <p class="hint" id="cacheInfo">读取中…</p>
+     <div class="field"><label>模式</label><select id="cacheMode"></select>
+      <span class="hint">自动：解码慢的 RAW（如富士 X-Trans）和放大查看用的负片存到硬盘，再打开时不用重算</span></div>
+     <div class="field"><label>上限</label><select id="cacheLimit"></select></div>
+     <div class="field"><label>位置</label><input type="text" id="cacheRoot" placeholder="默认（系统缓存文件夹）">
+      <span class="hint">可以填外接 SSD 上的文件夹；不要用机械硬盘或网络盘</span></div>
+     <div class="row2"><button class="ghost" id="cacheApply">应用</button><button class="ghost" id="cacheSpeed">测速</button><button class="ghost" id="cacheClear">清空</button></div>
+    </details></details></section>
+   <p class="hint credit">胶片模拟：<a href="https://github.com/andreavolpato/spektrafilm" target="_blank" rel="noopener">spektrafilm</a> © Andrea Volpato（GPLv3；胶片配置 CC BY-SA 4.0）。本模块以 GPLv3 发布。</p>
+  </div>
+ </aside>
+</div>
+<script src="/static/i18n.js?v=__VER__"></script>
+<script src="/static/app.js?v=__VER__"></script>
+</body></html>

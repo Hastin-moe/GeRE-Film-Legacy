@@ -1,0 +1,36 @@
+<!doctype html><html lang="zh-CN" data-theme="dark"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>放大查看 · 胶片冲印</title>
+<link rel="stylesheet" href="/static/tokens.css?v=__VER__">
+<link rel="stylesheet" href="/static/app.css?v=__VER__">
+</head><body class="viewer-page">
+<header>
+ <div class="brand"><h1>放大查看</h1><span class="ver">photo-cull-film __VER__</span>
+  <span class="ver" id="vlabel"></span></div>
+ <div class="brand">
+  <select id="vmode" class="tight" title="冲洗：调完按「冲洗」整张生成一次，之后缩放拖动不再计算；实时：每次调整、拖动都只算看得见的一块">
+   <option value="develop">冲洗模式</option><option value="live">实时模式</option></select>
+  <label class="chk tight" title="主窗口停止调整 1.5 秒后自动冲洗"><input type="checkbox" id="vauto"><span>自动冲洗</span></label>
+  <button type="button" class="primary tight" id="vdev" title="按当前设置整张冲洗（回车）">冲洗</button>
+  <button type="button" class="ghost tight" id="vfit" title="适应窗口">适应</button>
+  <button type="button" class="ghost tight" id="v100" title="原图 100%">100%</button>
+  <span class="pill" id="vpill">就绪</span>
+ </div>
+</header>
+<div class="viewer-stage" id="vstage" tabindex="0">
+ <div class="viewer-empty" id="vempty">
+  <h2>放大查看</h2>
+  <p id="vemptyMsg">正在同步主窗口当前照片… 若主窗口尚未选中照片，请先在左侧列表点选一张照片后再点「放大查看」。</p>
+  <p class="hint" id="vemptyNote">说明：放大查看以原图全分辨率解码渲染（与最终导出一致）。冲洗模式按「冲洗」（回车）整张生成一次，之后缩放（20%～800%）与拖动零延迟；实时模式仅计算当前可见视口。</p>
+ </div>
+ <img id="vtile" alt="" class="hidden" draggable="false">
+ <div class="busy hidden" id="vbusy">渲染中…</div>
+ <div class="viewer-stale hidden" id="vstale">设置已更改 · 按「冲洗」（回车）生成新的成片</div>
+</div>
+<div class="viewer-foot">
+ <span id="vinfo" class="mut">滚轮缩放 · 拖动平移 · 双击切换 100%／适应</span>
+ <span class="sp"></span>
+ <span id="vms" class="mut"></span>
+</div>
+<script src="/static/i18n.js?v=__VER__"></script>
+<script src="/static/viewer.js?v=__VER__"></script>
+</body></html>
