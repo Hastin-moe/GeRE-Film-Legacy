@@ -9,6 +9,24 @@ Physically based spectral film development for digital photography, powered by *
 
 ---
 
+## Tribute & Improvements Over Upstream `photo-cull-film 1.0-beta`
+
+`Photo-cull-GeRE-film` (`1.0-beta-GeRE`) stands on the shoulders of two foundational works:
+1. **[`spektrafilm`](https://github.com/andreavolpato/spektrafilm)** (Andrea Volpato) — providing the measurement-grounded physical spectral film & print science.
+2. **The original `photo-cull-film` (`v0.1.0 → 1.0-beta`)** — which pioneered the independent GPLv3 Protocol v1 plugin architecture, the first Apple Silicon MLX Metal GPU port of `spektrafilm`'s pipeline, the emulsion-fixed Poisson grain model, tiled full-resolution Loupe rendering (`process_region`), and memory-mapped disk caching (`diskcache.py`).
+
+Building respectfully on that foundation, **`1.0-beta-GeRE`** introduces five major implementation improvements:
+
+| Area | Original `1.0-beta` Baseline | `1.0-beta-GeRE` Implementation Improvements |
+| --- | --- | --- |
+| **Chroma Noise & Photochemical Grain** | Independent 3-channel RGB grain + RGB unsharp mask amplified color speckle on high-ISO RAWs; `Apple RAW` silently disabled when `lensfun` was enabled | **4-stage zero-chroma-noise pipeline**: fused Metal GPU luma-guided edge-preserving RAW chroma NR (`0.278 s` on 50 MP, bit-exact luma, `< 0.001` red/green edge bleed), pure silver-halide grain via orthogonal projection in CMY negative density residual space (`grain_chroma = 0%` default; `15–30%` 8 μm dye-cloud diffusion; unified across CPU `darkroom` & GPU), chroma-preserving luminance sharpening (**`-68.2%` chroma noise on 50 MP `.ARW`**), and `CIRAWFilter` + `lensfun` interoperability |
+| **Preview Responsiveness & Lens Correction** | Clicked photos triggered immediate heavy rendering; `lensfun` fell back to full-res CPU `scipy.map_coordinates` (~14 s on 50 MP RAW); `.RW2` inspect decoded full RAW (`1,337 ms`) | **`< 10 ms` 1440P embedded preview** with sticky **"Develop (1440P)"** action; Metal GPU sub-pixel `lensfun` resampling + `_LENS_GRID_CACHE` (**`4.9×`** faster at 1440P, `0.0` pixel error); fused `3×3` float32 WB/ACES→ProPhoto matrix; 64 KB `exifread` header fallback (**`316×`** faster `.RW2` inspect: `4.23 ms`) |
+| **Darkroom Workflow & Card Safety** | Single-language scrollable panel; per-frame `auto_exposure` caused burst exposure breathing | **5-language zero-chroma darkroom UI** (`en`, `zh-CN`, `zh-TW`, `ja`, `ko`) with 4-step tabs, 34 presets, **Contact Sheet (`C`, ~0.36 s)**, **A/B Split (`\`)**, **Lock Meter** (eliminates burst exposure breathing), Protocol v1.1 curated batch reel, M1 8 GB GPU memory clamp + `clear_gpu_cache()`, and **100% zero-write `DCIM` card protection** |
+| **Standalone Distribution (`PhotoCullFilm.app`)** | Required manual CLI Python 3.13 + `uv` setup | Self-contained **`PhotoCullFilm.app`** (`film_desktop.py`, `tools/build_mac_app.py`, `@loader_path` fix for `lensfunpy`/`exiv2` `libintl.8.dylib` collision, `--selftest 9/9`) with portable Protocol v1 `plugin-manifest.json` auto-discovered by `PhotocullGeRE.app` |
+| **Embedded `WKWebView` Loupe Viewer** | Cross-window photo handoff relied solely on `localStorage`, breaking inside `PhotocullGeRE.app` due to WebKit cross-origin `iframe` storage partitioning | Added server-side **`GET/POST /api/view/sync`** state bus, automatic registration on `/api/open`, debounced slider sync, 5-language explanatory status messages, and live dark/light theme sync |
+
+---
+
 ## Key Features (`1.0-beta-GeRE`)
 
 1. **4-Stage Zero-Chroma-Noise Photochemical Pipeline (`-68.2%` Chroma Noise on 50 MP `.ARW`)**:
