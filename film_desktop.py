@@ -25,6 +25,8 @@ def _prepare_runtime():
             pass
         os.environ.setdefault(env_key, str(target))
     if sys.platform == "win32":
+        import warnings
+        warnings.filterwarnings("ignore", message="CUDA path could not be detected.*", module=r"cupy\._environment")
         bases = []
         if getattr(sys, "frozen", False):
             mp = Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent))
@@ -37,6 +39,9 @@ def _prepare_runtime():
                 continue
             dirs = [base] if base.name != "nvidia" else []
             if base.name == "nvidia":
+                cr = base / "cuda_runtime"
+                if cr.is_dir() and not os.environ.get("CUDA_PATH"):
+                    os.environ["CUDA_PATH"] = str(cr)
                 for sub in sorted(base.iterdir()):
                     for d in (sub / "bin", sub / "lib"):
                         if d.is_dir():
