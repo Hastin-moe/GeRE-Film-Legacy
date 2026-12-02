@@ -34,11 +34,10 @@ def ensure_ico() -> Path | None:
 def write_portable_manifest(app_dir: Path) -> Path:
     sys.path.insert(0, str(ROOT))
     from photo_cull_film import plugin as film_plugin
-    m = film_plugin.manifest()
+    m = film_plugin.manifest(python="")
     m["start"] = {
-        "python": str((app_dir / "PhotoCullFilm.exe").resolve()),
+        "executable": "PhotoCullFilm.exe",
         "args": ["--no-browser"],
-        "cwd": "~",
     }
     m["runtime"] = "~/.photo-cull/apps/film.json"
     out = app_dir / "plugin-manifest.json"
@@ -46,28 +45,51 @@ def write_portable_manifest(app_dir: Path) -> Path:
     return out
 
 
+def _cuda_binary_args() -> list[str]:
+    args: list[str] = []
+    nv_root = Path(sys.prefix) / "Lib" / "site-packages" / "nvidia"
+    if nv_root.is_dir():
+        for sub in sorted(nv_root.iterdir()):
+            for subd in ("bin", "lib"):
+                dpath = sub / subd
+                if dpath.is_dir():
+                    for dll in sorted(dpath.glob("*.dll")):
+                        args += ["--add-binary", f"{dll};nvidia/{sub.name}/{subd}"]
+            inc = sub / "include"
+            if inc.is_dir() and sub.name in ("cuda_runtime", "cuda_nvrtc", "cuda_cccl"):
+                args += ["--add-data", f"{inc};nvidia/{sub.name}/include"]
+    return args
+
+
 def main() -> int:
     if os.name != "nt":
         print("tools/build_win_app.py is intended for Windows.", file=sys.stderr)
         return 1
     ico = ensure_ico()
+    BUILD_ROOT.mkdir(parents=True, exist_ok=True)
     cmd = [
         sys.executable, "-m", "PyInstaller",
         "--noconfirm", "--clean", "--onedir", "--noconsole",
         "--name", "PhotoCullFilm",
         "--distpath", str(DIST_ROOT),
         "--workpath", str(BUILD_ROOT),
+        "--specpath", str(BUILD_ROOT),
         "--add-data", f"{ROOT / 'web'};web",
         "--add-data", f"{ROOT / 'licenses'};licenses",
         "--collect-all", "spektrafilm",
         "--collect-all", "lensfunpy",
         "--collect-all", "colour",
+        "--collect-all", "cupy",
+        "--collect-all", "cupy_backends",
+        "--collect-all", "fastrlock",
+        "--collect-all", "cuda.pathfinder",
         "--hidden-import", "pillow_heif",
         "--hidden-import", "exiv2",
         "--hidden-import", "rawpy",
         "--hidden-import", "OpenImageIO",
         "--hidden-import", "psutil",
-        "--hidden-import", "cupy",
+        "--hidden-import", "graphlib",
+        *_cuda_binary_args(),
     ]
     if ico:
         cmd += ["--icon", str(ico)]

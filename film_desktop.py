@@ -15,7 +15,7 @@ from pathlib import Path
 
 
 def _prepare_runtime():
-    """在只读的 /Applications/*.app 内运行时，将 numba / matplotlib 缓存指向用户目录，避免写只读包体报错。"""
+    """在只读安装目录内运行时，将 numba / matplotlib 缓存指向用户目录，并在 Windows 冻结包内注册 NVIDIA CUDA DLL。"""
     cache_base = Path.home() / ".photo-cull" / "film"
     for env_key, sub in (("NUMBA_CACHE_DIR", "numba-cache"), ("MPLCONFIGDIR", "mpl-cache")):
         target = cache_base / sub
@@ -24,6 +24,44 @@ def _prepare_runtime():
         except OSError:
             pass
         os.environ.setdefault(env_key, str(target))
+    if sys.platform == "win32":
+        bases = []
+        if getattr(sys, "frozen", False):
+            mp = Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent))
+            bases.extend([mp, mp / "nvidia", Path(sys.executable).resolve().parent])
+        else:
+            bases.append(Path(sys.prefix) / "Lib" / "site-packages" / "nvidia")
+        parts = os.environ.get("PATH", "").split(os.pathsep)
+        for base in bases:
+            if not base.is_dir():
+                continue
+            dirs = [base] if base.name != "nvidia" else []
+            if base.name == "nvidia":
+                for sub in sorted(base.iterdir()):
+                    for d in (sub / "bin", sub / "lib"):
+                        if d.is_dir():
+                            dirs.append(d)
+            for d in dirs:
+                s = str(d)
+                try:
+                    os.add_dll_directory(s)
+                except OSError:
+                    pass
+                if s not in parts:
+                    parts.insert(0, s)
+        os.environ["PATH"] = os.pathsep.join(parts)
+
+
+def _attach_win_console():
+    if sys.platform != "win32" or not getattr(sys, "frozen", False) or sys.stdout is not None:
+        return
+    try:
+        import ctypes
+        if ctypes.windll.kernel32.AttachConsole(-1):
+            sys.stdout = open("CONOUT$", "w", encoding="utf-8", buffering=1)
+            sys.stderr = open("CONOUT$", "w", encoding="utf-8", buffering=1)
+    except Exception:
+        pass
 
 
 def main() -> int:
@@ -31,6 +69,8 @@ def main() -> int:
     _prepare_runtime()
     # macOS Finder 双击启动 .app 时会注入 -psn_... 参数，过滤掉避免 argparse 报错
     argv = [a for a in sys.argv[1:] if not a.startswith("-psn_")]
+    if "--selftest" in argv:
+        _attach_win_console()
     from photo_cull_film.server import main as server_main
     return server_main(argv)
 
