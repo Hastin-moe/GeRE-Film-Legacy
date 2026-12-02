@@ -73,6 +73,126 @@ _BILATERAL_1D_METAL = """
 """
 
 _METAL_KERNEL = None
+_CUDA_KERNEL = None
+
+_BILATERAL_1D_CUDA = r"""
+extern "C" __global__
+void pcf_chroma_bilateral_1d(const float* __restrict__ y, const float* __restrict__ u,
+                             const float* __restrict__ v, const float* __restrict__ cfg,
+                             float* __restrict__ u_out, float* __restrict__ v_out,
+                             int H, int W) {
+    int idx = blockDim.x * blockIdx.x + threadIdx.x;
+    int N = H * W;
+    if (idx >= N) return;
+    int r = idx / W;
+    int c = idx - r * W;
+
+    int stride = (int)cfg[0];
+    int axis = (int)cfg[1];
+    float inv_sy2 = cfg[2];
+    float base_sc = cfg[3];
+    float sh_boost = cfg[4];
+
+    float yc = y[idx];
+    float uc = u[idx];
+    float vc = v[idx];
+    float sc = base_sc * (1.0f + sh_boost * expf(-fmaxf(yc, 0.0f) * 1.1f));
+    float inv_sc2 = -0.5f / fmaxf(sc * sc, 1e-6f);
+
+    float acc_u = uc;
+    float acc_v = vc;
+    float acc_w = 1.0f;
+
+    const int offs[4] = {-2, -1, 1, 2};
+    const float sws[4] = {0.25f, 0.65f, 0.65f, 0.25f};
+    for (int k = 0; k < 4; k++) {
+        int nr = r;
+        int nc = c;
+        if (axis == 1) {
+            nc = min(max(c + offs[k] * stride, 0), W - 1);
+        } else {
+            nr = min(max(r + offs[k] * stride, 0), H - 1);
+        }
+        int nidx = nr * W + nc;
+        float dy = y[nidx] - yc;
+        float du = u[nidx] - uc;
+        float dv = v[nidx] - vc;
+        float w = sws[k] * expf(dy * dy * inv_sy2 + (du * du + dv * dv) * inv_sc2);
+        acc_u += w * u[nidx];
+        acc_v += w * v[nidx];
+        acc_w += w;
+    }
+    float inv_w = 1.0f / acc_w;
+    u_out[idx] = acc_u * inv_w;
+    v_out[idx] = acc_v * inv_w;
+}
+"""
+
+
+def _get_cuda_kernel():
+    global _CUDA_KERNEL
+    if _CUDA_KERNEL is None:
+        import cupy as cp
+        _CUDA_KERNEL = cp.RawKernel(_BILATERAL_1D_CUDA, "pcf_chroma_bilateral_1d")
+    return _CUDA_KERNEL
+
+
+def _has_cuda() -> bool:
+    try:
+        import cupy as cp
+        return cp.cuda.runtime.getDeviceCount() > 0
+    except Exception:
+        return False
+
+
+def _bilateral_1d_cuda(y, u, v, stride: int, axis: int, sigma_y: float, base_sc: float, sh_boost: float):
+    import cupy as cp
+    H, W = int(y.shape[0]), int(y.shape[1])
+    N = H * W
+    cfg = cp.asarray([float(stride), float(axis), -0.5 / (sigma_y * sigma_y), float(base_sc), float(sh_boost)],
+                     dtype=cp.float32)
+    u_out = cp.empty_like(u)
+    v_out = cp.empty_like(v)
+    tpb = 256
+    blocks = (N + tpb - 1) // tpb
+    _get_cuda_kernel()((blocks,), (tpb,), (y, u, v, cfg, u_out, v_out, H, W))
+    return u_out, v_out
+
+
+def _denoise_chroma_cuda(rgb: np.ndarray, strength: float) -> np.ndarray:
+    import cupy as cp
+    H, W = rgb.shape[:2]
+    band = max(256, min(H, (1 << 23) // max(1, W)))
+    halo = 16
+    out = np.empty((H, W, 3), dtype=np.float32)
+    sigma_y = 0.20 + 0.15 * strength
+    base_sc = 0.10 + 0.34 * strength
+    sh_boost = 0.85
+
+    for y0 in range(0, H, band):
+        y1 = min(H, y0 + band)
+        a0, a1 = max(0, y0 - halo), min(H, y1 + halo)
+        chunk = cp.asarray(np.ascontiguousarray(rgb[a0:a1, :, :3], dtype=np.float32))
+        f = cp.sign(chunk) * cp.log1p(cp.abs(chunk) * np.float32(1.0 / _S0))
+        r, g, b = f[..., 0], f[..., 1], f[..., 2]
+        y = cp.ascontiguousarray(np.float32(_WR) * r + np.float32(_WG) * g + np.float32(_WB) * b)
+        u = cp.ascontiguousarray(r - y)
+        v = cp.ascontiguousarray(b - y)
+
+        u, v = _bilateral_1d_cuda(y, u, v, 1, 1, sigma_y, base_sc, sh_boost)
+        u, v = _bilateral_1d_cuda(y, u, v, 1, 0, sigma_y, base_sc, sh_boost)
+        if strength >= 0.20:
+            u, v = _bilateral_1d_cuda(y, u, v, 3, 1, sigma_y * 0.9, base_sc * 0.9, sh_boost)
+            u, v = _bilateral_1d_cuda(y, u, v, 3, 0, sigma_y * 0.9, base_sc * 0.9, sh_boost)
+
+        rn = y + u
+        bn = y + v
+        gn = y - (np.float32(_WR) * u + np.float32(_WB) * v) * np.float32(_INV_WG)
+        fn = cp.stack([rn, gn, bn], axis=-1)
+        rec = cp.sign(fn) * np.float32(_S0) * cp.expm1(cp.abs(fn))
+        out[y0:y1] = cp.asnumpy(rec[y0 - a0:y1 - a0]).astype(np.float32, copy=False)
+    cp.get_default_memory_pool().free_all_blocks()
+    return out
 
 
 def _get_metal_kernel():
@@ -214,6 +334,11 @@ def denoise_chroma_linear(rgb: np.ndarray, strength: float = 0.5) -> np.ndarray:
     if _has_metal():
         try:
             return _denoise_chroma_metal(rgb, s)
+        except Exception:                               # noqa: BLE001
+            pass
+    if _has_cuda():
+        try:
+            return _denoise_chroma_cuda(rgb, s)
         except Exception:                               # noqa: BLE001
             pass
     return _denoise_chroma_numpy(rgb, s)

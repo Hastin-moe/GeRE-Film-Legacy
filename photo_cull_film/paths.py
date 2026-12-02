@@ -50,9 +50,25 @@ def is_camera_card(path) -> bool:
     return camera_card(path) is not None
 
 
+def _card_label(card: Path) -> str:
+    if card.name:
+        return card.name
+    if sys.platform == "win32" and card.drive:
+        try:
+            import ctypes
+            buf = ctypes.create_unicode_buffer(261)
+            root = card.drive + "\\"
+            if ctypes.windll.kernel32.GetVolumeInformationW(root, buf, 261, None, None, None, None, 0) and buf.value.strip():
+                return buf.value.strip()
+        except Exception:
+            pass
+        return f"drive-{card.drive.rstrip(':')}"
+    return "card"
+
+
 def _card_folder_tag(folder: Path, card: Path) -> str:
     digest = hashlib.sha1(str(folder).encode("utf-8")).hexdigest()[:8]
-    return f"{_safe_slug(card.name)}_{_safe_slug(folder.name)}_{digest}"
+    return f"{_safe_slug(_card_label(card))}_{_safe_slug(folder.name)}_{digest}"
 
 
 def record_path(photo: str) -> Path:

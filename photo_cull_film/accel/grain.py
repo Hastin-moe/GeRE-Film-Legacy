@@ -21,10 +21,9 @@ from __future__ import annotations
 
 import math
 
-import mlx.core as mx
 import numpy as np
 
-from . import kernels, mx_ops as O
+from . import kernels, mx_ops as O, xp as mx
 from .chroma_nr import clean_grain_residual_cpu, dye_cloud_sigma_px, neutral_density_axis  # noqa: F401
 
 GRAIN_SEED = 0

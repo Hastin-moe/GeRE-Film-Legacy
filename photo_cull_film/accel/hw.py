@@ -63,7 +63,7 @@ def detect() -> dict:
     """检测本机。只读系统信息，不跑计算。"""
     d = {"os": sys.platform, "arch": platform.machine(), "chip": platform.processor() or platform.machine(),
          "mem_bytes": 0, "p_cores": os.cpu_count() or 1, "e_cores": 0, "gpu_cores": 0,
-         "metal": False, "mlx": "", "gpu_working_set": 0}
+         "metal": False, "mlx": "", "cuda": False, "cupy": "", "gpu_name": "", "gpu_working_set": 0}
     if sys.platform == "darwin":
         d["chip"] = _sysctl("machdep.cpu.brand_string") or d["chip"]
         d["mem_bytes"] = int(_sysctl("hw.memsize") or 0)
@@ -72,6 +72,35 @@ def detect() -> dict:
             d["p_cores"] = int(p)
             d["e_cores"] = int(e) if e.isdigit() else 0
         d["gpu_cores"] = _gpu_cores_mac()
+    elif os.name == "nt":
+        try:
+            import psutil
+            d["mem_bytes"] = int(psutil.virtual_memory().total)
+            phys = psutil.cpu_count(logical=False)
+            if phys:
+                d["p_cores"] = int(phys)
+        except Exception:
+            try:
+                import ctypes
+                class _MEMSTAT(ctypes.Structure):
+                    _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                                ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                                ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                                ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                                ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+                ms = _MEMSTAT(dwLength=ctypes.sizeof(_MEMSTAT))
+                if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(ms)):
+                    d["mem_bytes"] = int(ms.ullTotalPhys)
+            except Exception:
+                pass
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as k:
+                brand, _ = winreg.QueryValueEx(k, "ProcessorNameString")
+                if brand:
+                    d["chip"] = str(brand).strip()
+        except Exception:
+            pass
     else:
         try:
             for line in Path("/proc/meminfo").read_text().splitlines():
@@ -89,12 +118,25 @@ def detect() -> dict:
             d["gpu_name"] = str(info.get("device_name", info.get("architecture", "")))
     except Exception:
         pass
+    if not d["metal"]:
+        try:
+            import cupy as cp
+            if cp.cuda.runtime.getDeviceCount() > 0:
+                props = cp.cuda.runtime.getDeviceProperties(0)
+                d["cuda"] = True
+                d["cupy"] = getattr(cp, "__version__", "")
+                d["gpu_name"] = props["name"].decode("utf-8", errors="ignore") if isinstance(props["name"], bytes) else str(props["name"])
+                d["gpu_cores"] = int(props.get("multiProcessorCount", 0))
+                d["gpu_working_set"] = int(props.get("totalGlobalMem", 0))
+        except Exception:
+            pass
     return d
 
 
 def fingerprint(det: dict) -> str:
     gb = round(det.get("mem_bytes", 0) / 2 ** 30)
-    return f"{det.get('chip')}|{gb}GB|gpu{det.get('gpu_cores')}|mlx{det.get('mlx')}|film{VERSION}"
+    gpu_tag = f"mlx{det.get('mlx')}" if det.get("metal") else (f"cuda{det.get('cupy')}" if det.get("cuda") else "cpu")
+    return f"{det.get('chip')}|{gb}GB|gpu{det.get('gpu_cores')}|{gpu_tag}|film{VERSION}"
 
 
 def derive(det: dict, profile: str = "auto", override: dict | None = None, calibrated: dict | None = None) -> dict:
@@ -121,9 +163,13 @@ def derive(det: dict, profile: str = "auto", override: dict | None = None, calib
     pipeline = min(pipeline, 1 if low_mem_auto else prof["pipeline"])
     if "pipeline" in override:
         pipeline = int(max(1, min(3, int(override["pipeline"]))))
-    backend = "metal" if det.get("metal") else "cpu"
-    if override.get("backend") in ("metal", "cpu"):
-        backend = override["backend"] if (override["backend"] == "cpu" or det.get("metal")) else "cpu"
+    backend = "metal" if det.get("metal") else ("cuda" if det.get("cuda") else "cpu")
+    if override.get("backend") in ("metal", "cuda", "cpu"):
+        want = override["backend"]
+        if want == "cpu" or (want == "metal" and det.get("metal")) or (want == "cuda" and det.get("cuda")):
+            backend = want
+        else:
+            backend = "cpu"
     p_cores = max(1, int(det.get("p_cores") or 1))
     max_full_mpx = budget / BYTES_PER_PX_FULL / 1e6
     # CPU 后备（没有 Apple GPU，或 GPU 出错）：印放、扫描按横条分给多个进程；原版每像素约 2 KB 临时数组，按内存的 40% 封顶
@@ -198,9 +244,9 @@ def set_profile(profile: str | None = None, override: dict | None = None) -> dic
 
 
 def calibrate(force: bool = False) -> dict:
-    """首次校准：用一张约 4 MP 的合成图跑一遍 GPU 管线，量出吞吐（MP/s），存进缓存。只在有 Metal 时做。"""
+    """首次校准：用一张约 4 MP 的合成图跑一遍 GPU 管线，量出吞吐（MP/s），存进缓存。只在有 Metal/CUDA 时做。"""
     data = config()
-    if data["derived"]["backend"] != "metal":
+    if data["derived"]["backend"] not in ("metal", "cuda"):
         return data
     if data.get("calibrated", {}).get("gpu_mpx_per_s") and not force:
         return data
@@ -212,7 +258,7 @@ def calibrate(force: bool = False) -> dict:
     img = np.stack([0.18 * (1 + 0.5 * np.sin(xx / 50.0)), 0.18 * (1 + 0.5 * np.cos(yy / 40.0)),
                     np.full((H, W), 0.18)], -1).astype(np.float32)
     sim = GpuSimulator(engine.build_params({}), band_px=data["derived"]["band_px"])
-    sim.process(img[:256, :256])                     # 预热：编译 Metal 内核
+    sim.process(img[:256, :256])                     # 预热：编译 GPU 内核
     t0 = time.perf_counter()
     sim.process(img)
     dt = time.perf_counter() - t0
@@ -224,7 +270,7 @@ def calibrate(force: bool = False) -> dict:
 
 
 def clear_gpu_cache() -> None:
-    """主动将 MLX Metal 显存缓冲池归还给 macOS 统一内存（M1 8GB 关键防膨胀措施）。无 MLX 时静默跳过。"""
+    """主动将 MLX Metal 或 CuPy CUDA 显存缓冲池归还给系统。无 GPU 时静默跳过。"""
     try:
         import mlx.core as mx
         fn = getattr(mx, "clear_cache", None) or getattr(getattr(mx, "metal", None), "clear_cache", None)
@@ -232,10 +278,21 @@ def clear_gpu_cache() -> None:
             fn()
     except Exception:                                   # noqa: BLE001
         pass
+    try:
+        import cupy as cp
+        cp.get_default_memory_pool().free_all_blocks()
+    except Exception:                                   # noqa: BLE001
+        pass
 
 
 def memory_mb() -> int:
-    """本进程当前常驻内存（MB，供 /ping 健康探针回报主程序做 M1 内存协同）。"""
+    """本进程当前常驻内存（MB，供 /ping 健康探针回报主程序做内存协同）。"""
+    if os.name == "nt":
+        try:
+            import psutil
+            return max(1, int(psutil.Process().memory_info().rss // (1024 * 1024)))
+        except Exception:                               # noqa: BLE001
+            pass
     try:
         if sys.platform == "darwin":
             out = subprocess.run(["ps", "-o", "rss=", "-p", str(os.getpid())],
@@ -257,10 +314,19 @@ def summary(data: dict | None = None) -> dict:
     data = data or config()
     det, der = data["detected"], data["derived"]
     gb = det.get("mem_bytes", 0) / 2 ** 30
+    be = der["backend"]
+    gpu_name = det.get("gpu_name") or ""
+    if be == "metal":
+        label = "GPU（Metal）"
+    elif be == "cuda":
+        label = f"GPU（CUDA · {gpu_name}）" if gpu_name else "GPU（CUDA）"
+    else:
+        label = "CPU（spektrafilm 原版）"
     return {
         "chip": det.get("chip"), "memory_gb": round(gb), "gpu_cores": det.get("gpu_cores"),
-        "metal": det.get("metal"), "backend": der["backend"],
-        "backend_label": "GPU（Metal）" if der["backend"] == "metal" else "CPU（spektrafilm 原版）",
+        "gpu_name": gpu_name,
+        "metal": det.get("metal"), "cuda": det.get("cuda", False), "backend": be,
+        "backend_label": label,
         "profile": data.get("profile", "auto"), "profiles": PROFILE_LABELS, "override": data.get("override", {}),
         "derived": der, "calibrated": data.get("calibrated", {}),
     }

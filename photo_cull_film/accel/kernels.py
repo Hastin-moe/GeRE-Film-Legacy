@@ -392,3 +392,176 @@ def layer_key(seed: int, layer: int) -> int:
     """层密钥：种子 × 层号 → 32 位。不同层、不同用途（颗粒、团聚、眩光）互不相关。"""
     v = np.uint32((int(seed) * 0x85EBCA6B + int(layer) * 0xC2B2AE35 + 0x27D4EB2F) & 0xFFFFFFFF)
     return int(hash32_numpy(np.array([v]))[0])
+
+
+# ───────────────────────── CUDA 内核（NVIDIA GPU，与 Metal / numba 逐行同算法） ─────────────────────────
+
+_HASH_CUDA = r"""
+__device__ __forceinline__ unsigned int pcf_hash(unsigned int x) {
+    x ^= x >> 16; x *= 0x7feb352dU;
+    x ^= x >> 15; x *= 0x846ca68bU;
+    x ^= x >> 16; return x;
+}
+__device__ __forceinline__ float pcf_uniform(unsigned int base, unsigned int n) {
+    unsigned int h = pcf_hash(base + n * 0x9E3779B9U);
+    return ((float)(h >> 8) + 0.5f) * (1.0f / 16777216.0f);
+}
+__device__ __forceinline__ float pcf_loggam(float x) {
+    if (x == 1.0f || x == 2.0f) return 0.0f;
+    float x0 = x; int n = 0;
+    if (x <= 7.0f) { n = (int)(7.0f - x); x0 = x + (float)n; }
+    float x2 = 1.0f / (x0 * x0);
+    float gl0 = -1.39243221690590f;
+    gl0 = gl0 * x2 + 1.796443723688307e-01f;
+    gl0 = gl0 * x2 - 2.955065359477124e-02f;
+    gl0 = gl0 * x2 + 6.410256410256410e-03f;
+    gl0 = gl0 * x2 - 1.917526917526918e-03f;
+    gl0 = gl0 * x2 + 8.417508417508418e-04f;
+    gl0 = gl0 * x2 - 5.952380952380952e-04f;
+    gl0 = gl0 * x2 + 7.936507936507937e-04f;
+    gl0 = gl0 * x2 - 2.777777777777778e-03f;
+    gl0 = gl0 * x2 + 8.333333333333333e-02f;
+    float gl = gl0 / x0 + 0.9189385332046727f + (x0 - 0.5f) * logf(x0) - x0;
+    for (int k = 1; k <= n; k++) { gl -= logf(x0 - 1.0f); x0 -= 1.0f; }
+    return gl;
+}
+__device__ __forceinline__ float pcf_ptrs(float L, unsigned int base, unsigned int n0) {
+    unsigned int n = n0;
+    float slam = sqrtf(L), loglam = logf(L);
+    float b = 0.931f + 2.53f * slam;
+    float a = -0.059f + 0.02483f * b;
+    float invalpha = 1.1239f + 1.1328f / (b - 3.4f);
+    float vr = 0.9277f - 3.6224f / (b - 2.0f);
+    float k = floorf(L);
+    for (int it = 0; it < 64; it++) {
+        float U = pcf_uniform(base, n++) - 0.5f;
+        float V = pcf_uniform(base, n++);
+        float us = 0.5f - fabsf(U);
+        float kk = floorf((2.0f * a / us + b) * U + L + 0.43f);
+        if (us >= 0.07f && V <= vr) { k = kk; break; }
+        if (kk < 0.0f || (us < 0.013f && V > us)) continue;
+        if ((logf(V) + logf(invalpha) - logf(a / (us * us) + b)) <= (-L + kk * loglam - pcf_loggam(kk + 1.0f))) { k = kk; break; }
+    }
+    return k;
+}
+"""
+
+IIR_COLS_CUDA = r"""
+extern "C" __global__
+void pcf_iir_cols(const float* __restrict__ x, const float* __restrict__ c,
+                  float* __restrict__ out, int H, int W) {
+    int j = blockDim.x * blockIdx.x + threadIdx.x;
+    if (j >= W) return;
+    float p0r=c[0],p0i=c[1],p1r=c[2],p1i=c[3],p2r=c[4],p2i=c[5];
+    float r0r=c[6],r0i=c[7],r1r=c[8],r1i=c[9],r2r=c[10],r2i=c[11];
+    float g0r=c[12],g0i=c[13],g1r=c[14],g1i=c[15],g2r=c[16],g2i=c[17];
+    float v = x[j];
+    float a0=g0r*v, b0=g0i*v, a1=g1r*v, b1=g1i*v, a2=g2r*v, b2=g2i*v;
+    for (int i = 0; i < H; i++) {
+        float xv = x[(long long)i * W + j];
+        float t0 = r0r*xv + (p0r*a0 - p0i*b0); b0 = r0i*xv + (p0r*b0 + p0i*a0); a0 = t0;
+        float t1 = r1r*xv + (p1r*a1 - p1i*b1); b1 = r1i*xv + (p1r*b1 + p1i*a1); a1 = t1;
+        float t2 = r2r*xv + (p2r*a2 - p2i*b2); b2 = r2i*xv + (p2r*b2 + p2i*a2); a2 = t2;
+        out[(long long)i * W + j] = a0 + a1 + a2;
+    }
+    v = out[(long long)(H - 1) * W + j];
+    a0=g0r*v; b0=g0i*v; a1=g1r*v; b1=g1i*v; a2=g2r*v; b2=g2i*v;
+    for (int i = H - 1; i >= 0; i--) {
+        float xv = out[(long long)i * W + j];
+        float t0 = r0r*xv + (p0r*a0 - p0i*b0); b0 = r0i*xv + (p0r*b0 + p0i*a0); a0 = t0;
+        float t1 = r1r*xv + (p1r*a1 - p1i*b1); b1 = r1i*xv + (p1r*b1 + p1i*a1); a1 = t1;
+        float t2 = r2r*xv + (p2r*a2 - p2i*b2); b2 = r2i*xv + (p2r*b2 + p2i*a2); a2 = t2;
+        out[(long long)i * W + j] = a0 + a1 + a2;
+    }
+}
+"""
+
+POISSON_CUDA = _HASH_CUDA + r"""
+extern "C" __global__
+void pcf_poisson(const float* __restrict__ lam, const unsigned int* __restrict__ meta,
+                 float* __restrict__ out, unsigned int N) {
+    unsigned int i = (unsigned int)(blockDim.x * blockIdx.x + threadIdx.x);
+    if (i >= N) return;
+    float L = lam[i];
+    unsigned int gidx = (meta[1] + i / meta[3]) * meta[4] + meta[2] + i % meta[3];
+    unsigned int base = pcf_hash(gidx ^ meta[0]);
+    unsigned int n = 0;
+    float k;
+    if (!(L > 0.0f)) {
+        k = 0.0f;
+    } else if (L < 10.0f) {
+        float e = expf(-L), prod = 1.0f;
+        k = -1.0f;
+        do { k += 1.0f; prod *= pcf_uniform(base, n++); } while (prod > e && k < 1000.0f);
+    } else {
+        k = pcf_ptrs(L, base, 0u);
+    }
+    out[i] = k;
+}
+"""
+
+EMULSION_CUDA = _HASH_CUDA + r"""
+extern "C" __global__
+void pcf_emulsion(const float* __restrict__ lam, const unsigned int* __restrict__ meta,
+                  float* __restrict__ out, unsigned int N) {
+    unsigned int i = (unsigned int)(blockDim.x * blockIdx.x + threadIdx.x);
+    if (i >= N) return;
+    float L = lam[i];
+    unsigned int gidx = (meta[1] + i / meta[3]) * meta[4] + meta[2] + i % meta[3];
+    unsigned int base = pcf_hash(gidx ^ meta[0]);
+    float total = 0.0f;
+    if (L > 160.0f) {
+        total = pcf_ptrs(L, base, 1000000u);
+    } else if (L > 0.0f) {
+        int nseg = (int)ceilf(L * 0.1f);
+        for (int j = 0; j < nseg; j++) {
+            float mu = fminf(10.0f, L - 10.0f * (float)j);
+            if (!(mu > 0.0f)) break;
+            float u = pcf_uniform(base, (unsigned int)j);
+            float p = expf(-mu), F = p;
+            int k = 0;
+            while (u > F && p > 1e-9f && k < 80) { k += 1; p *= mu / (float)k; F += p; }
+            total += (float)k;
+        }
+    }
+    out[i] = total;
+}
+"""
+
+_CUDA_KERNELS: dict = {}
+
+
+def iir_cols_cuda(x, sigma: float):
+    import cupy as cp
+    k = _CUDA_KERNELS.get("iir")
+    if k is None:
+        k = _CUDA_KERNELS["iir"] = cp.RawKernel(IIR_COLS_CUDA, "pcf_iir_cols")
+    x = cp.ascontiguousarray(x, dtype=cp.float32)
+    c = cp.asarray(modal_coeffs(sigma), dtype=cp.float32)
+    H, W = int(x.shape[0]), int(x.shape[1])
+    out = cp.empty((H, W), dtype=cp.float32)
+    tpb = 256
+    blocks = (W + tpb - 1) // tpb
+    k((blocks,), (tpb,), (x, c, out, H, W))
+    return out
+
+
+def poisson_cuda(lam, key: int, origin=(0, 0, None), model: str = "emulsion"):
+    import cupy as cp
+    name = "pcf_emulsion" if model == "emulsion" else "pcf_poisson"
+    k = _CUDA_KERNELS.get(name)
+    if k is None:
+        src = EMULSION_CUDA if model == "emulsion" else POISSON_CUDA
+        k = _CUDA_KERNELS[name] = cp.RawKernel(src, name)
+    shape = lam.shape
+    h, w = (int(shape[0]), int(shape[1])) if len(shape) >= 2 else (1, int(shape[0]))
+    y0, x0, wf = int(origin[0]), int(origin[1]), int(origin[2] or w)
+    flat = cp.ascontiguousarray(lam.reshape(-1), dtype=cp.float32)
+    meta = cp.asarray(np.array([key & 0xFFFFFFFF, y0, x0, w, wf], dtype=np.uint32))
+    N = int(flat.size)
+    out = cp.empty((N,), dtype=cp.float32)
+    tpb = 256
+    blocks = (N + tpb - 1) // tpb
+    k((blocks,), (tpb,), (flat, meta, out, np.uint32(N)))
+    return out.reshape(shape)
+

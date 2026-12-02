@@ -15,11 +15,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 def _mlx():
     if not REAL:
         return False
-    try:
-        import mlx.core  # noqa: F401
-        return True
-    except ImportError:
-        return False
+    from photo_cull_film.accel import xp as mx
+    return mx.has_gpu()
 
 
 def test_settings_mapping():
@@ -38,7 +35,7 @@ def test_settings_mapping():
 def test_kernel_vs_reference():
     if not _mlx():
         return "skip"
-    import mlx.core as mx
+    from photo_cull_film.accel import xp as mx
     from spektrafilm.model import diffusion as D
     from spektrafilm.runtime.params_schema import DiffusionFilterParams
     from photo_cull_film.accel import diffusion as G
@@ -49,7 +46,7 @@ def test_kernel_vs_reference():
         for fam in D.DIFFUSION_FILTER_FAMILIES:
             p = DiffusionFilterParams(active=True, filter_family=fam, strength=1.0, halo_warmth=0.4)
             ref = D.apply_diffusion_filter_um(img, p, pixel_size_um=px)
-            out = np.moveaxis(np.asarray(G.apply(mx.array(np.moveaxis(img, -1, 0).astype(np.float32)), p, px)), 0, -1)
+            out = np.moveaxis(mx.to_numpy(G.apply(mx.array(np.moveaxis(img, -1, 0).astype(np.float32)), p, px)), 0, -1)
             assert np.abs(out - ref).max() / np.abs(ref).max() < 1e-6, fam
     assert G._good_size(1031) >= 1031 and all(f in (2, 3, 5, 7) for f in _factors(G._good_size(1031)))
 
@@ -90,7 +87,7 @@ def test_staged_preview_with_diffusion():
         return "skip"
     from photo_cull_film import engine
     from test_accel import scene
-    if engine.backend_choice() != "metal":                 # 分级缓存只在 GPU 预览里用
+    if not engine.is_gpu_backend(engine.backend_choice()):                 # 分级缓存只在 GPU 预览里用
         return "skip"
     img = scene(200, 300)
     r = engine.Renderer()

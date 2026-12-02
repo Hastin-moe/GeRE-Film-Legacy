@@ -24,8 +24,31 @@ from . import icc
 
 FORMATS = {"jpeg": ("JPEG（8 位）", ".jpg"), "heif": ("HEIF（10 位）", ".heic"), "hdr": ("HDR HEIF（自适应 HDR）", ".heic")}
 COLOR_SPACES = {"p3": "Display P3（推荐，苹果设备的屏幕）", "srgb": "sRGB（网页、旧设备）", "adobe": "Adobe RGB（印刷）"}
-DEFAULT_FORMAT, DEFAULT_SPACE = "jpeg", "p3"
+SUBSAMPLINGS = {"444": 0, "422": 1, "420": 2}
+SUBSAMPLING_LABELS = {
+    "444": "4:4:4（无损色度，推荐）",
+    "422": "4:2:2（半色度均衡）",
+    "420": "4:2:0（标准体积最小）",
+}
+DEFAULT_FORMAT, DEFAULT_SPACE, DEFAULT_SUBSAMPLING = "jpeg", "p3", "444"
 HDR_HEADROOM_STOPS = 2.0
+
+
+def subsamplings() -> dict:
+    return dict(SUBSAMPLING_LABELS)
+
+
+def normalize_subsampling(sub: str | int | None) -> tuple[str, int]:
+    """统一色度采样参数：接受 '444'/'422'/'420'、'4:4:4'/'4:2:2'/'4:2:0' 或 Pillow 代码 0/1/2，返回 (key, pil_code)。"""
+    if isinstance(sub, int) and not isinstance(sub, bool):
+        rev = {0: "444", 1: "422", 2: "420"}
+        k = rev.get(sub, DEFAULT_SUBSAMPLING)
+        return k, SUBSAMPLINGS[k]
+    s = str(sub or "").strip().replace(":", "")
+    if s in ("0", "1", "2"):
+        s = {"0": "444", "1": "422", "2": "420"}[s]
+    k = s if s in SUBSAMPLINGS else DEFAULT_SUBSAMPLING
+    return k, SUBSAMPLINGS[k]
 
 
 def hdr_supported() -> bool:
@@ -70,23 +93,26 @@ def _quant(rgb01: np.ndarray, bits: int) -> np.ndarray:
     return (a * m + 0.5).astype(np.uint16 if bits > 8 else np.uint8)
 
 
-def encode_jpeg(rgb01: np.ndarray, space: str, quality: int = 95) -> bytes:
+def encode_jpeg(rgb01: np.ndarray, space: str, quality: int = 95, subsampling: str | int = DEFAULT_SUBSAMPLING) -> bytes:
     from PIL import Image
+    _, sub_code = normalize_subsampling(subsampling)
     b = io.BytesIO()
-    Image.fromarray(_quant(rgb01, 8), "RGB").save(b, "JPEG", quality=quality, subsampling=0, optimize=True,
+    Image.fromarray(_quant(rgb01, 8), "RGB").save(b, "JPEG", quality=quality, subsampling=sub_code, optimize=True,
                                                   icc_profile=icc.get(space))
     return b.getvalue()
 
 
-def encode_heif(rgb01: np.ndarray, space: str, quality: int = 92, exif: bytes | None = None) -> bytes:
-    """10 位 HEIF：pillow-heif 收 16 位数据（0～65535），按 10 位编码。"""
+def encode_heif(rgb01: np.ndarray, space: str, quality: int = 92, exif: bytes | None = None,
+                subsampling: str | int = DEFAULT_SUBSAMPLING) -> bytes:
+    """10 位 HEIF：pillow-heif 收 16 位数据（0～65535），按 10 位编码，支持 444/422/420 色度采样。"""
     import pillow_heif
+    sub_key, _ = normalize_subsampling(subsampling)
     a = _quant(rgb01, 16)
     h, w = a.shape[:2]
     hf = pillow_heif.from_bytes(mode="RGB;16", size=(w, h), data=np.ascontiguousarray(a).tobytes())
     hf.info["icc_profile"] = icc.get(space)
     b = io.BytesIO()
-    hf.save(b, quality=quality, chroma=444, save_to_12bit=False, **({"exif": exif} if exif else {}))
+    hf.save(b, quality=quality, chroma=int(sub_key), save_to_12bit=False, **({"exif": exif} if exif else {}))
     return b.getvalue()
 
 
@@ -170,9 +196,11 @@ def exif_bytes(src_path: str, space: str, size: tuple[int, int]) -> bytes | None
             pass
 
 
-def save(rgb01: np.ndarray, src_path: str, out_path: Path, fmt: str = DEFAULT_FORMAT, space: str = DEFAULT_SPACE) -> Path:
+def save(rgb01: np.ndarray, src_path: str, out_path: Path, fmt: str = DEFAULT_FORMAT, space: str = DEFAULT_SPACE,
+         subsampling: str | int = DEFAULT_SUBSAMPLING) -> Path:
     """存成品。rgb01：模拟输出（已经是 space 色彩空间、已编码的 0～1 浮点图）。返回实际写入的路径。"""
     fmt, space = normalize(fmt, space)
+    sub_key, _ = normalize_subsampling(subsampling)
     out_path = Path(out_path).with_suffix(extension(fmt))
     out_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = out_path.with_name(".tmp-" + out_path.name)
@@ -181,9 +209,9 @@ def save(rgb01: np.ndarray, src_path: str, out_path: Path, fmt: str = DEFAULT_FO
             write_hdr_heif(rgb01, tmp)
         elif fmt == "heif":
             h, w = np.asarray(rgb01).shape[:2]
-            tmp.write_bytes(encode_heif(rgb01, space, exif=exif_bytes(src_path, space, (w, h))))
+            tmp.write_bytes(encode_heif(rgb01, space, exif=exif_bytes(src_path, space, (w, h)), subsampling=sub_key))
         else:
-            tmp.write_bytes(encode_jpeg(rgb01, space))
+            tmp.write_bytes(encode_jpeg(rgb01, space, subsampling=sub_key))
             _copy_metadata(tmp, src_path, space)
         tmp.replace(out_path)
     finally:

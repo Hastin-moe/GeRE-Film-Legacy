@@ -437,12 +437,12 @@ async function init(){initTheme();if(IN_SHELL)shellHeader();
  $("folder").onkeydown=e=>{if(e.key=="Enter"){LIST_MODE="folder";loadFolder($("folder").value.trim())}};
  function showFormats(st){const f=st.export_formats||{};if(!Object.keys(f).length)return;const sel=$("fmt"),v=sel.value;
  sel.innerHTML=Object.entries(f).map(([k,n])=>`<option value="${k}">${esc(n)}</option>`).join("");sel.value=f[v]?v:"jpeg";
- const upd=()=>{const hdr=sel.value=="hdr";$("space").disabled=hdr;if(hdr)$("space").value="p3";
+ const upd=()=>{const hdr=sel.value=="hdr";$("space").disabled=hdr;if($("subsampling"))$("subsampling").disabled=hdr;if(hdr)$("space").value="p3";
   $("fmtNote").textContent=hdr?"自适应 HDR：基础图是普通成品（Display P3），支持 HDR 的屏幕上高光更亮（最多 +2 档）":""};sel.onchange=upd;upd()}
- $("export").onclick=async()=>{if(!PATH)return;try{await api("/api/export",{path:PATH,settings:S,fmt:$("fmt").value,space:$("space").value,long_edge:+$("edge").value});markEdited(PATH);switchTab("export");pollJobs()}catch(e){alert(e.message)}};
+ $("export").onclick=async()=>{if(!PATH)return;try{await api("/api/export",{path:PATH,settings:S,fmt:$("fmt").value,space:$("space").value,subsampling:$("subsampling")?$("subsampling").value:"444",long_edge:+$("edge").value});markEdited(PATH);switchTab("export");pollJobs()}catch(e){alert(e.message)}};
  $("exportBatch").onclick=async()=>{const folder=$("folder").value.trim();if(!folder)return;
   try{if(PATH){await api("/api/save",{path:PATH,settings:S});markEdited(PATH)}
-   const r=await api("/api/export/batch",{folder,mode:"edited",settings:S,fmt:$("fmt").value,space:$("space").value,long_edge:+$("edge").value});
+   const r=await api("/api/export/batch",{folder,mode:"edited",settings:S,fmt:$("fmt").value,space:$("space").value,subsampling:$("subsampling")?$("subsampling").value:"444",long_edge:+$("edge").value});
    if(r.queued){switchTab("export");pollJobs()}else alert("当前列表里还没有已调过设置的照片。")}catch(e){alert(e.message)}};
  $("copySet").onclick=()=>{if(!PATH)return;CLIP_SET={...S};$("pasteSet").disabled=false;$("copySet").textContent=tr("已复制 ✓");setTimeout(()=>{$("copySet").textContent=tr("复制设置")},1200)};
  if($("lockAeBtn"))$("lockAeBtn").onclick=async()=>{

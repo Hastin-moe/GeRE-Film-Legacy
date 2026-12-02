@@ -186,6 +186,7 @@
     <div class="row2"><div class="field"><label>格式</label><select id="fmt"><option value="jpeg">JPEG（8 位）</option><option value="heif">HEIF（10 位）</option></select></div>
      <div class="field"><label>尺寸</label><select id="edge"><option value="2048">长边 2048</option><option value="4000" selected>长边 4000</option><option value="6000">长边 6000</option><option value="0">原尺寸（很慢）</option></select></div></div>
     <div class="field"><label>色彩空间</label><select id="space"><option value="p3">Display P3（推荐，苹果设备的屏幕）</option><option value="srgb">sRGB（网页、旧设备）</option><option value="adobe">Adobe RGB（印刷）</option></select><span class="hint" id="fmtNote"></span></div>
+    <div class="field"><label>色度采样</label><select id="subsampling"><option value="444" selected>4:4:4（无损色度，推荐）</option><option value="422">4:2:2（半色度均衡）</option><option value="420">4:2:0（标准体积最小）</option></select></div>
     <button id="export" class="primary" disabled title="将当前照片送入后台导出队列（⌘E）">导出这张</button>
     <button id="exportBatch" class="ghost" style="width:100%" disabled title="把当前列表里所有带绿点（已调过设置）的照片按各自的设置送入后台导出流水线">批量导出已调照片</button>
     <p class="hint" id="exportNote">导出到照片旁边的 photo-cull-film-export 文件夹，带颗粒和全部效果，在后台逐张处理。相机存储卡自动重定向至本机「图片」目录。</p>

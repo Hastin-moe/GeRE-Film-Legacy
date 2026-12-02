@@ -85,6 +85,25 @@ def choose(start: str = "", prompt: str = "选择照片文件夹") -> str:
             script += f' default location (POSIX file "{start}")'
         r = subprocess.run(["osascript", "-e", script + ")"], capture_output=True, text=True)
         return r.stdout.strip().rstrip("/") if r.returncode == 0 else ""
+    if os.name == "nt":
+        # Windows：在独立无黑框子进程中弹出系统文件夹选择框，避免 HTTP 工作线程调用 Tk/COM 死锁
+        init_dir = str(Path(start)) if (start and Path(start).is_dir()) else str(Path.home())
+        ps_script = (
+            "Add-Type -AssemblyName System.Windows.Forms; "
+            "$d = New-Object System.Windows.Forms.FolderBrowserDialog; "
+            f"$d.Description = '{prompt.replace(chr(39), chr(39)*2)}'; "
+            f"$d.SelectedPath = '{init_dir.replace(chr(39), chr(39)*2)}'; "
+            "if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.SelectedPath) }"
+        )
+        try:
+            r = subprocess.run(
+                ["powershell", "-NoProfile", "-STA", "-Command", ps_script],
+                capture_output=True, text=True,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            return r.stdout.strip() if r.returncode == 0 else ""
+        except Exception:
+            pass
     try:
         import tkinter as tk
         from tkinter import filedialog
@@ -140,7 +159,7 @@ def calibrate_later(delay: float = 12.0):
                 return
             from .accel import hw
             cfg = hw.config()
-            if cfg["derived"]["backend"] == "metal" and not cfg.get("calibrated", {}).get("gpu_mpx_per_s"):
+            if cfg["derived"]["backend"] in ("metal", "cuda") and not cfg.get("calibrated", {}).get("gpu_mpx_per_s"):
                 hw.calibrate()
         except Exception as e:                          # noqa: BLE001
             print("GPU 校准没有完成：", e, flush=True)
@@ -219,7 +238,9 @@ class Handler(BaseHTTPRequestHandler):
                                    "recent_batch": {"title": rb["title"], "count": len(rb["items"])} if rb else None,
                                    "peer_busy": session.peer_busy(),
                                    "last": engine.normalize(s.get("last")),
-                                   "perf": perf_summary(), "export_formats": __import__("photo_cull_film.export", fromlist=["x"]).formats(),
+                                   "perf": perf_summary(),
+                                   "export_formats": __import__("photo_cull_film.export", fromlist=["x"]).formats(),
+                                   "export_subsamplings": __import__("photo_cull_film.export", fromlist=["x"]).subsamplings(),
                                    "tiers": [{"id": k, "label": v["label"], "note": v["note"], "decode": v["decode"],
                                               "group": v.get("group", "")}
                                              for k, v in engine.TIERS.items()],
@@ -235,7 +256,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(batch or {"title": "精选卷轴", "folder": "", "card_safe": False, "items": []})
             if url.path == "/api/thumb":
                 side = int((q.get("side") or ["320"])[0] or 320)
-                return self._send(200, session.thumbnail((q.get("path") or [""])[0], side=side),
+                sub = (q.get("subsampling") or ["444"])[0] or "444"
+                return self._send(200, session.thumbnail((q.get("path") or [""])[0], side=side, subsampling=sub),
                                   "image/jpeg", cache_ctrl="private, max-age=3600")
             if url.path == "/api/jobs":
                 return self._json({"jobs": session.exporter().status()})
@@ -468,7 +490,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not Path(photo).is_file():
                     return self._json({"error": "找不到这张照片"}, 404)
                 job = session.exporter().add(photo, body.get("settings") or {}, str(body.get("fmt") or "jpeg"),
-                                             int(body.get("long_edge") or 0), str(body.get("space") or ""))
+                                             int(body.get("long_edge") or 0), str(body.get("space") or ""),
+                                             subsampling=str(body.get("subsampling") or "444"))
                 return self._json({"job": {k: v for k, v in job.items() if k != "settings"}})
             if path == "/api/export/batch":
                 folder = str(body.get("folder") or "")
@@ -476,6 +499,7 @@ class Handler(BaseHTTPRequestHandler):
                 fmt = str(body.get("fmt") or "jpeg")
                 long_edge = int(body.get("long_edge") or 0)
                 space = str(body.get("space") or "")
+                subsampling = str(body.get("subsampling") or "444")
                 cur_s = engine.normalize(body.get("settings"))
                 items = session.list_folder(folder) if folder else []
                 jobs = []
@@ -488,7 +512,7 @@ class Handler(BaseHTTPRequestHandler):
                         s_use = rec
                     else:
                         s_use = cur_s
-                    j = session.exporter().add(p, s_use, fmt, long_edge, space)
+                    j = session.exporter().add(p, s_use, fmt, long_edge, space, subsampling=subsampling)
                     jobs.append({k: v for k, v in j.items() if k != "settings"})
                 return self._json({"queued": len(jobs), "jobs": jobs})
             if path == "/api/perf":
@@ -577,10 +601,22 @@ def _selftest() -> int:
         st["ok"] or (_ for _ in ()).throw(RuntimeError(st["error"])),
         f"v{st['version'] or '?'} · {len(st['profiles'])} profiles",
     )[2])
-    check("MLX Metal GPU", lambda: (
-        (mx := __import__("mlx.core", fromlist=["metal"])),
-        f"metal={mx.metal.is_available()} backend={engine.backend_choice()}",
-    )[1])
+    if sys.platform == "darwin":
+        check("MLX Metal GPU", lambda: (
+            (mx := __import__("mlx.core", fromlist=["metal"])),
+            f"metal={mx.metal.is_available()} backend={engine.backend_choice()}",
+        )[1])
+    else:
+        def _check_win_gpu():
+            be = engine.backend_choice()
+            if be == "cuda":
+                import cupy as cp
+                props = cp.cuda.runtime.getDeviceProperties(0)
+                name = props["name"].decode("utf-8", errors="ignore") if isinstance(props["name"], bytes) else str(props["name"])
+                vram = props["totalGlobalMem"] / (1024 ** 3)
+                return f"cuda={name} ({vram:.1f} GB VRAM) backend={be}"
+            return f"backend={be} (CPU fallback)"
+        check("GPU 加速后端 (CUDA / CPU)", _check_win_gpu)
     check("RAW 保边去彩噪内核", lambda: (
         (cnr := __import__("photo_cull_film.accel.chroma_nr", fromlist=["denoise_chroma_linear"])),
         (arr := cnr.denoise_chroma_linear(np.full((32, 32, 3), 0.18, np.float32), 0.5)),

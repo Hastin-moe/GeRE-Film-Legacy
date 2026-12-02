@@ -19,10 +19,9 @@ import threading
 import time
 from contextlib import contextmanager
 
-import mlx.core as mx
 import numpy as np
 
-from . import mx_ops as O
+from . import mx_ops as O, xp as mx
 from .diffusion import apply as apply_diffusion
 from .fastlut import DEFAULT_SIZE as LUT_SIZE
 from .fastlut import Lut3D
@@ -350,7 +349,7 @@ class GpuSimulator:
                 pp = self.pipe
                 px = pp.camera.film_format_mm * 1000 / max(H, W)
                 pp._resize_service.pixel_size_um = px
-                if isinstance(clean, mx.array):
+                if mx.is_gpu_array(clean):
                     part = mx.contiguous(clean[:, a0:a1, b0:b1])
                 else:                                  # numpy／磁盘缓存的内存映射：只读视口这几行
                     part = mx.array(np.ascontiguousarray(clean[:, a0:a1, b0:b1], dtype=np.float32))
@@ -401,7 +400,7 @@ class GpuSimulator:
                 x = self._banded(lambda v: self.print_axis(v), x)
         with self._t("scanning"):
             x = self._scan(x)
-            out = np.array(mx.transpose(x, (1, 2, 0)))
+            out = mx.to_numpy(mx.transpose(x, (1, 2, 0)))
         return out
 
     # ── 极速近似（体育纪实档的内部设置，默认关）
@@ -449,7 +448,7 @@ class GpuSimulator:
                 y = self._banded(tail, x)
         with self._t("scanning"):
             rgb = self._scan_post(y)
-            return np.array(mx.transpose(rgb, (1, 2, 0)))
+            return mx.to_numpy(mx.transpose(rgb, (1, 2, 0)))
 
     # 预处理
     def _auto_exposure(self, img: np.ndarray) -> float:
@@ -665,7 +664,7 @@ class GpuSimulator:
         if self.compressor is not None:
             return self.compressor(rgb.reshape(3, -1)).reshape(rgb.shape)
         from spektrafilm.utils.gamut_compression import compress_rgb
-        a = np.moveaxis(np.asarray(rgb, dtype=np.float64), 0, -1)
+        a = np.moveaxis(mx.to_numpy(rgb, dtype=np.float64), 0, -1)
         out = compress_rgb(a, self.pipe.io.output_gamut_compress, output_color_space=self.pipe.io.output_color_space)
         if "output gamut compress" not in self.fallbacks:
             self.fallbacks.append("output gamut compress")
@@ -673,7 +672,7 @@ class GpuSimulator:
 
     def _cpu_fallback(self, name, x: mx.array, fn) -> mx.array:
         self.fallbacks.append(name)
-        a = np.moveaxis(np.asarray(x, dtype=np.float64), 0, -1)
+        a = np.moveaxis(mx.to_numpy(x, dtype=np.float64), 0, -1)
         return O.f32(np.moveaxis(np.asarray(fn(np.ascontiguousarray(a))), -1, 0))
 
 

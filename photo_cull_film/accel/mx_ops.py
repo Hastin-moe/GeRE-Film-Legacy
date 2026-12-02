@@ -8,14 +8,13 @@ from __future__ import annotations
 import math
 import os
 
-import mlx.core as mx
 import numpy as np
 
-from . import kernels
+from . import kernels, xp as mx
 
 F32 = mx.float32
 
-# PCF_IIR=numba|modal_np|metal 可强制选择 IIR 实现（测试用）；默认有 Metal 用 Metal，否则用 spektrafilm 的 numba 原版
+# PCF_IIR=numba|modal_np|metal|cuda 可强制选择 IIR 实现（测试用）；默认有 Metal/CUDA 用 GPU，否则用 spektrafilm 的 numba 原版
 _IIR_FORCE = os.environ.get("PCF_IIR", "")
 # mx.compile 把一串逐像素运算融合成一个 GPU 内核（少读写显存、少启动内核）；结果和不编译逐位相同（测试检查）。
 # 只编译「常数在构造时就固定、结果只取决于输入」的函数；不用 shapeless（实测换尺寸后输出形状会错），每种尺寸各编译一次。
@@ -24,18 +23,23 @@ COMPILE = os.environ.get("PCF_COMPILE", "0") == "1"
 
 
 def _cmp(fn):
-    return mx.compile(fn) if COMPILE else fn
+    return mx.compile_fn(fn) if COMPILE else fn
 
 
 def has_metal() -> bool:
-    try:
-        return bool(mx.metal.is_available())
-    except Exception:
-        return False
+    return mx.has_metal()
 
 
-def f32(a) -> mx.array:
-    return mx.array(np.asarray(a, dtype=np.float32))
+def has_cuda() -> bool:
+    return mx.has_cuda()
+
+
+def has_gpu() -> bool:
+    return mx.has_gpu()
+
+
+def f32(a):
+    return mx.f32(a)
 
 
 # ───────────────────────── 高斯模糊（对应 spektrafilm.utils.fast_gaussian_filter） ─────────────────────────
@@ -109,7 +113,11 @@ def _iir_cols_metal(x: mx.array, sigma: float) -> mx.array:
 def iir_impl() -> str:
     if _IIR_FORCE:
         return _IIR_FORCE
-    return "metal" if has_metal() else "numba"
+    if has_metal():
+        return "metal"
+    if has_cuda():
+        return "cuda"
+    return "numba"
 
 
 def iir_plane(x: mx.array, sigma: float) -> mx.array:
@@ -118,7 +126,10 @@ def iir_plane(x: mx.array, sigma: float) -> mx.array:
     if impl == "metal":
         y = _iir_cols_metal(mx.contiguous(x.T), sigma).T          # 横向 = 转置后按列
         return _iir_cols_metal(mx.contiguous(y), sigma)
-    xn = np.asarray(x, dtype=np.float64)
+    if impl == "cuda":
+        y = kernels.iir_cols_cuda(mx.contiguous(x.T), sigma).T
+        return kernels.iir_cols_cuda(mx.contiguous(y), sigma)
+    xn = mx.to_numpy(x, dtype=np.float64)
     if impl == "modal_np":
         y = kernels.iir_cols_numpy(xn.T, sigma).T
         return f32(kernels.iir_cols_numpy(np.ascontiguousarray(y), sigma))
@@ -576,7 +587,7 @@ _POISSON_KERNELS: dict = {}
 
 
 def poisson(lam: mx.array, key: int, origin=(0, 0, None), model: str = "emulsion") -> mx.array:
-    """计数器式泊松抽样（lam 是 h×w）：Metal 内核；没有 Metal 时用 numba 版（同一算法、同一随机数）。
+    """计数器式泊松抽样（lam 是 h×w）：Metal / CUDA 内核；无 GPU 时用 numba 版（同一算法、同一随机数）。
     model："emulsion" 乳剂固定（默认）／"classic" 经典随机。随机数按全图坐标取。"""
     shape = lam.shape
     h, w = (int(shape[0]), int(shape[1])) if len(shape) >= 2 else (1, int(shape[0]))
@@ -594,4 +605,6 @@ def poisson(lam: mx.array, key: int, origin=(0, 0, None), model: str = "emulsion
         out = k(inputs=[flat, meta], grid=(N, 1, 1), threadgroup=(256, 1, 1),
                 output_shapes=[(N,)], output_dtypes=[F32])[0]
         return out.reshape(shape)
-    return mx.array(kernels.poisson_numba(np.asarray(lam).reshape(h, w), key, origin, model)).reshape(shape)
+    if has_cuda() and os.environ.get("PCF_POISSON", "") != "numba":
+        return kernels.poisson_cuda(lam, key, origin, model)
+    return mx.array(kernels.poisson_numba(mx.to_numpy(lam).reshape(h, w), key, origin, model)).reshape(shape)

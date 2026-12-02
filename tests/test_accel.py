@@ -21,14 +21,10 @@ from pathlib import Path
 import numpy as np
 
 REAL = bool(os.environ.get("FILM_TEST_REAL"))
-try:
-    import mlx.core as mx
-    HAVE_MLX = REAL
-    HAVE_METAL = REAL and mx.metal.is_available()
-except Exception:                                        # noqa: BLE001
-    HAVE_MLX = HAVE_METAL = False
-
-from photo_cull_film.accel import hw                    # noqa: E402
+from photo_cull_film.accel import hw, xp as mx          # noqa: E402
+HAVE_MLX = REAL and mx.has_gpu()
+HAVE_METAL = REAL and mx.has_metal()
+HAVE_GPU_KERNEL = REAL and mx.has_gpu()
 
 TMP = Path(tempfile.mkdtemp(prefix="film-accel-"))
 
@@ -125,31 +121,31 @@ def test_ops_vs_reference():
     P = O.f32(np.moveaxis(img, -1, 0))
     for s in (0.65, 2.2, 3.0, 17.6, 54.0):
         r = fast_gaussian_filter(img, s)
-        g = np.moveaxis(np.asarray(O.gauss3(P, s)), 0, -1)
+        g = np.moveaxis(mx.to_numpy(O.gauss3(P, s)), 0, -1)
         assert np.abs(g - r).max() / np.abs(r).max() < 2e-5, s
     le = np.linspace(-3, 3, 256)
     dc = np.cumsum(rng.random((256, 3)), 0) / 100
     x = rng.random((40, 50, 3)) * 8 - 4
     r = fast_interp(np.ascontiguousarray(x), le, dc)
-    g = np.moveaxis(np.asarray(O.UniformAxis(le, dc)(O.f32(np.moveaxis(x, -1, 0)))), 0, -1)
+    g = np.moveaxis(mx.to_numpy(O.UniformAxis(le, dc)(O.f32(np.moveaxis(x, -1, 0)))), 0, -1)
     assert np.abs(g - r).max() < 1e-5
     xa = np.cumsum(rng.random(256) - 0.1) / 50
     ys = rng.random((256, 3))
     q = rng.random((40, 50)) * 6 - 0.5
     r = fast_interp(np.repeat(q[..., None], 3, -1), xa, ys)
-    g = np.stack([np.asarray(o) for o in O.SearchAxis(xa, ys)(O.f32(q))], -1)
+    g = np.stack([mx.to_numpy(o) for o in O.SearchAxis(xa, ys)(O.f32(q))], -1)
     assert np.abs(g - r).max() < 1e-4
     lut = rng.random((64, 64, 3))
     tc = rng.random((40, 50, 2)) * 1.2 - 0.1
     r = apply_lut_cubic_2d(lut, tc)
-    g = np.stack([np.asarray(o) for o in O.CubicLut2D(lut)(O.f32(tc[..., 0]), O.f32(tc[..., 1]))], -1)
+    g = np.stack([mx.to_numpy(o) for o in O.CubicLut2D(lut)(O.f32(tc[..., 0]), O.f32(tc[..., 1]))], -1)
     assert np.abs(g - r).max() < 1e-5
     spec = OutputGamutCompressSpec()
     rgb = rng.random((3, 50000)) * 1.2
     r = compress_rgb(rgb.T.reshape(-1, 1, 3), spec, output_color_space="sRGB").reshape(-1, 3).T
     cc = O.Cam16UcsCompressor(spec, "sRGB")
     assert np.abs(cc.run(np, rgb) - r).max() < 1e-10          # 公式本身（float64）和原版一致
-    assert np.abs(np.asarray(cc(O.f32(rgb))) - r).max() < 3e-5
+    assert np.abs(mx.to_numpy(cc(O.f32(rgb))) - r).max() < 3e-5
 
 
 def test_gpu_vs_reference():
@@ -261,7 +257,7 @@ def test_preview_staged_equals_full():
         for ch in (dict(paper="kodak_2383"), dict(y_shift=10, m_shift=-7, print_exposure=1.4, preflash=0.06, sharpen=False)):
             assert engine.film_key(dict(base, **ch)) == engine.film_key(base)
             b = GpuSimulator(engine.build_params(dict(base, **ch), preview=prev))
-            assert np.array_equal(np.asarray(b.process_film(img)), np.asarray(cmy))
+            assert np.array_equal(mx.to_numpy(b.process_film(img)), mx.to_numpy(cmy))
             assert np.array_equal(b.process(img), b.process_from_film(cmy, img.shape[:2]))
     assert engine.film_key(dict(base, film="kodak_gold_200")) != engine.film_key(base)
 
@@ -442,8 +438,8 @@ def test_grain_stage_split():
     img = scene(200, 300)
     for model in ("emulsion", "classic"):
         g = GpuSimulator(engine.build_params({}), grain_model=model)
-        whole = np.asarray(g.process_film(img))
-        split = np.asarray(g.apply_grain_stage(g.process_film_clean(img), img.shape[:2]))
+        whole = mx.to_numpy(g.process_film(img))
+        split = mx.to_numpy(g.apply_grain_stage(g.process_film_clean(img), img.shape[:2]))
         assert np.array_equal(whole, split), model
 
 
@@ -462,7 +458,7 @@ def test_emulsion_grain_coherent():
         for ev in (0.0, 0.15):
             g = GpuSimulator(engine.build_params(dict(auto_exposure=False, exposure_ev=ev)), grain_model=model)
             clean = g.process_film_clean(img)
-            res.append(np.asarray(g.apply_grain_stage(clean, img.shape[:2])) - np.asarray(clean))
+            res.append(mx.to_numpy(g.apply_grain_stage(clean, img.shape[:2])) - mx.to_numpy(clean))
         corr[model] = float(np.corrcoef(res[0][1].ravel(), res[1][1].ravel())[0, 1])
     assert corr["emulsion"] > 0.8 and corr["classic"] > 0.8, corr
     lam = np.linspace(0, 60, 241).astype(np.float32)
@@ -514,7 +510,7 @@ def test_region_from_clean_equals_crop():
             reg = np.clip(g.process_region_from_clean(clean, y0, y1, x0, x1), 0, 1)
             e = np.abs(reg - full[y0:y1, x0:x1]) * 65535
             assert reg.shape == (y1 - y0, x1 - x0, 3) and e.max() < 1.0 and np.mean(e == 0) > 0.99, (st, y0, x0, e.max())
-    if engine.backend_choice() != "metal":
+    if not engine.is_gpu_backend(engine.backend_choice()):
         return
     v = engine.Viewer()
     v._src = (v._src_key("x.arw", {}), img)                 # 跳过读文件
@@ -582,7 +578,7 @@ def test_viewer_disk_cache():
     if not HAVE_MLX:
         return "skip"
     from photo_cull_film import engine
-    if engine.backend_choice() != "metal":
+    if not engine.is_gpu_backend(engine.backend_choice()):
         return "skip"
     diskcache, dc = _tmp_cache(limit_bytes=1 << 30)
     diskcache._CACHE = dc
@@ -616,24 +612,24 @@ def test_viewer_disk_cache():
 
 
 def test_metal_kernels():
-    if not HAVE_METAL:
+    if not HAVE_GPU_KERNEL:
         return "skip"
     from photo_cull_film.accel import kernels, mx_ops as O
     rng = np.random.default_rng(1)
     x = (rng.random((700, 500)) + np.linspace(0, 2, 500)[None]).astype(np.float32)
     for s in (3.0, 17.6, 82.0, 150.0):
-        metal = np.asarray(O._iir_cols_metal(mx.array(x), s))
+        gpu_out = mx.to_numpy(O._iir_cols_metal(mx.array(x), s) if HAVE_METAL else kernels.iir_cols_cuda(mx.array(x), s))
         ref = kernels.iir_cols_numpy(x, s)                 # 同一模态算法（numpy，float32）
-        assert np.abs(metal - ref).max() / np.abs(ref).max() < 1e-5, s
+        assert np.abs(gpu_out - ref).max() / np.abs(ref).max() < 1e-5, s
     lam = np.concatenate([rng.random(200000) * 9.9, 10 + rng.random(200000) * 300]).astype(np.float32)
     for model in ("classic", "emulsion"):
-        g = np.asarray(O.poisson(mx.array(lam), 12345, (0, 0, None), model))
+        g = mx.to_numpy(O.poisson(mx.array(lam), 12345, (0, 0, None), model))
         c = kernels.poisson_numba(lam, 12345, (0, 0, None), model)
         assert np.mean(g == c) > 0.999, (model, np.mean(g == c))
     # 分布检验：λ = 3.7 和 120 各 20 万个样本，均值、方差和泊松一致
     for L in (3.7, 120.0):
         for model in ("classic", "emulsion"):
-            s = np.asarray(O.poisson(mx.full((200000,), L, dtype=mx.float32), 7, (0, 0, None), model))
+            s = mx.to_numpy(O.poisson(mx.full((200000,), L, dtype=mx.float32), 7, (0, 0, None), model))
             assert abs(s.mean() - L) < 4 * np.sqrt(L / 200000) and abs(s.var() / L - 1) < 0.02, (model, L, s.mean(), s.var())
 
 
@@ -651,7 +647,7 @@ def test_chroma_nr_edge_safe_and_luma_preserving():
     noisy += c_noise
     dn_np = chroma_nr._denoise_chroma_numpy(noisy, 0.6)
     dn = chroma_nr.denoise_chroma_linear(noisy, 0.6)
-    if HAVE_METAL:
+    if HAVE_GPU_KERNEL:
         assert float(np.max(np.abs(dn - dn_np))) < 1e-4
     # 色差显著下降，亮度纹理几乎无损
     c_before = float(np.std(noisy[..., 0] - noisy[..., 1]) + np.std(noisy[..., 2] - noisy[..., 1]))

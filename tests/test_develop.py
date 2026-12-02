@@ -47,7 +47,7 @@ def test_develop_and_view():
     assert full.dtype == np.uint16 and full.shape == a.shape
     # 和直接整图渲染一致（同一个模拟器；16 位量化）
     sim, be = v._simulator(s)
-    ref = np.clip(np.asarray(sim.process(a if be == "metal" else a.astype(np.float64)), dtype=np.float32), 0, 1)
+    ref = np.clip(np.asarray(sim.process(a if engine.is_gpu_backend(be) else a.astype(np.float64)), dtype=np.float32), 0, 1)
     assert np.abs(full.astype(np.float64) / 65535 - ref).max() * 65535 <= 1.0
     # 100% 裁切
     c = v.view_developed("x.raf", s, 20, 80, 30, 130)

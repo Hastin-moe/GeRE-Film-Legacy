@@ -16,8 +16,9 @@ from __future__ import annotations
 
 import math
 
-import mlx.core as mx
 import numpy as np
+
+from . import xp as mx
 
 
 def _good_size(n: int) -> int:

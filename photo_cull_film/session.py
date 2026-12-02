@@ -291,8 +291,169 @@ def _quartz_thumbnail(p: Path, side: int):
         return None
 
 
+_EOTF_U8_LUTS: dict[str, np.ndarray] = {}
+_ADOBE_GAMMA = 563.0 / 256.0
+_ADOBE_INV_GAMMA = 256.0 / 563.0
+# Bradford D50 -> D65 Linear ProPhoto RGB -> Linear sRGB（用于线性 ProPhoto TIFF/EXR 预览色准还原）
+_PROPHOTO_TO_SRGB = np.array([
+    [2.0341930, -0.7274200, -0.3067660],
+    [-0.2288270, 1.2317290, -0.0029220],
+    [-0.0085650, -0.1532730, 1.1618390],
+], dtype=np.float32)
+
+
+def _u8_eotf_lut(curve: str) -> np.ndarray:
+    """8-bit → float32 精确线性光查找表（区分 sRGB/Display P3、Adobe RGB 与 ProPhoto/ROMM RGB）。"""
+    hit = _EOTF_U8_LUTS.get(curve)
+    if hit is not None:
+        return hit
+    u = np.arange(256, dtype=np.float64) / 255.0
+    if curve == "adobe":
+        lut = (u ** _ADOBE_GAMMA).astype(np.float32)
+    elif curve == "prophoto":
+        lut = np.where(u < (16.0 / 512.0), u / 16.0, u ** 1.8).astype(np.float32)
+    else:
+        lut = np.where(u <= 0.04045, u / 12.92, ((u + 0.055) / 1.055) ** 2.4).astype(np.float32)
+    _EOTF_U8_LUTS[curve] = lut
+    return lut
+
+
+def _icc_profile_desc(icc_bytes: bytes) -> str:
+    """通过 Pillow ImageCms 读取精确的 ICC desc 描述名，避免版权/创建者字段里的 'Adobe' 导致 sRGB/P3 误判。"""
+    import io
+    try:
+        from PIL import ImageCms
+        return (ImageCms.getProfileDescription(ImageCms.ImageCmsProfile(io.BytesIO(icc_bytes))) or "").strip()
+    except Exception:
+        return ""
+
+
+def _detect_transfer_and_icc(pil_im, is_linear_ext: bool = False) -> tuple[str, bytes | None]:
+    """根据精确 ICC desc 描述名、位深/文件类型与 EXIF SubIFD ColorSpace (0xA001) 识别真实传输曲线。"""
+    icc_bytes = pil_im.info.get("icc_profile")
+    if icc_bytes:
+        desc = _icc_profile_desc(icc_bytes).lower()
+        if "adobe rgb" in desc or "adobergb" in desc:
+            return "adobe", icc_bytes
+        if "prophoto" in desc or "romm" in desc:
+            return ("linear_prophoto" if "linear" in desc else "prophoto"), icc_bytes
+        if "linear" in desc:
+            return "linear", icc_bytes
+        return "srgb", icc_bytes
+    if is_linear_ext:
+        # 仅无 ICC 的 16-bit / float TIFF 或 EXR 按线性 ProPhoto 处理（与 engine.py 约定一致）；8-bit 无 ICC TIFF 按 sRGB 处理防双重伽马
+        if pil_im.mode in ("I;16", "I;16B", "I;16L", "F", "RGB;16") or getattr(pil_im, "format", "") == "EXR":
+            return "linear_prophoto", None
+        return "srgb", None
+    try:
+        ex = pil_im.getexif()
+        cs_tag = ex.get(0xA001) or ex.get_ifd(0x8769).get(0xA001)
+        if cs_tag == 2:                                    # EXIF Uncalibrated + 相机 Adobe RGB 模式
+            from . import icc
+            return "adobe", icc.get("adobe")
+    except Exception:
+        pass
+    return "srgb", None
+
+
+def _to_linear_f32(arr: np.ndarray, curve: str) -> np.ndarray:
+    """将 uint8 / uint16 / float 图像精确变换到 float32 线性光空间（兼容 8/16/32 位，无 cv2.LUT 位深断言风险）。"""
+    if curve in ("linear", "linear_prophoto"):
+        if arr.dtype == np.uint8:
+            return arr.astype(np.float32) * np.float32(1.0 / 255.0)
+        if arr.dtype == np.uint16:
+            return arr.astype(np.float32) * np.float32(1.0 / 65535.0)
+        return np.clip(np.nan_to_num(arr.astype(np.float32), nan=0.0), 0.0, 1.0)
+    if arr.dtype == np.uint8:
+        lut = _u8_eotf_lut(curve)
+        try:
+            import cv2
+            return cv2.LUT(arr, lut)
+        except Exception:
+            return lut[arr]
+    if arr.dtype == np.uint16:
+        x = arr.astype(np.float32) * np.float32(1.0 / 65535.0)
+    else:
+        x = np.clip(np.nan_to_num(arr.astype(np.float32), nan=0.0), 0.0, 1.0)
+    if curve == "adobe":
+        return np.power(np.maximum(x, 0.0), np.float32(_ADOBE_GAMMA))
+    if curve == "prophoto":
+        return np.where(x < np.float32(16.0 / 512.0), x * np.float32(1.0 / 16.0),
+                        np.power(np.maximum(x, 0.0), np.float32(1.8)))
+    return np.where(x <= np.float32(0.04045), x * np.float32(1.0 / 12.92),
+                    np.power((x + np.float32(0.055)) * np.float32(1.0 / 1.055), np.float32(2.4)))
+
+
+def _encode_oetf_u8(lin_f32: np.ndarray, curve: str) -> np.ndarray:
+    """在小尺寸 float32 线性图上直接按解析公式计算精确 OETF（消除均匀表在暗部的量化断层）。"""
+    x = np.clip(lin_f32, 0.0, 1.0)
+    if curve == "adobe":
+        enc = np.power(x, np.float32(_ADOBE_INV_GAMMA))
+    elif curve == "prophoto":
+        enc = np.where(x < np.float32(1.0 / 512.0), x * np.float32(16.0),
+                       np.power(np.maximum(x, np.float32(1.0 / 512.0)), np.float32(1.0 / 1.8)))
+    else:                                                  # sRGB / Display P3 / linear 预览统一编码至 sRGB 曲线
+        enc = np.where(x <= np.float32(0.0031308), x * np.float32(12.92),
+                       np.float32(1.055) * np.power(np.maximum(x, np.float32(0.0031308)), np.float32(1.0 / 2.4)) - np.float32(0.055))
+    return np.clip(np.rint(enc * np.float32(255.0)), 0.0, 255.0).astype(np.uint8)
+
+
+def _apply_exif_orientation_pil(im, ori: int):
+    """按 EXIF Orientation (1..8) 执行精确无损像素置换（在小图上执行，与缩放前旋转数学等价）。"""
+    from PIL import Image
+    T = getattr(Image, "Transpose", Image)
+    op = {
+        2: T.FLIP_LEFT_RIGHT,
+        3: T.ROTATE_180,
+        4: T.FLIP_TOP_BOTTOM,
+        5: T.TRANSPOSE,
+        6: T.ROTATE_270,
+        7: T.TRANSVERSE,
+        8: T.ROTATE_90,
+    }.get(int(ori or 1))
+    return im.transpose(op) if op is not None else im
+
+
+def _hq_downsize_to_pil(rgb_or_bgr: np.ndarray, side: int, is_bgr: bool = False, curve: str = "srgb"):
+    """经二次色彩科学审核的最高画质缩放：
+    1. 按真实曲线（sRGB/P3、Adobe RGB、ProPhoto、线性 ProPhoto）精确解码为 float32 线性光（兼容 uint8/uint16/float32）；
+    2. 按降采倍率自适应选择线性光核：ratio ≥ 2.0 用无负瓣精确面积积分（INTER_AREA / Pillow mode='F' BOX），
+       1.0 < ratio < 2.0 用双三次插值保锐度（避免小倍率箱式滤波偏软）；
+    3. 线性 ProPhoto 图自动经 Bradford 矩阵转到 sRGB 原色，再用 float32 解析式计算 OETF，零暗部量化断层与色域错配。"""
+    from PIL import Image
+    h, w = rgb_or_bgr.shape[:2]
+    if max(h, w) <= side and rgb_or_bgr.dtype == np.uint8 and curve not in ("linear", "linear_prophoto"):
+        arr = rgb_or_bgr[..., ::-1] if is_bgr else rgb_or_bgr
+        return Image.fromarray(np.ascontiguousarray(arr, dtype=np.uint8), "RGB")
+    lin = _to_linear_f32(rgb_or_bgr, curve)
+    if max(h, w) > side:
+        ratio = max(h, w) / float(side)
+        s = side / max(h, w)
+        nh, nw = max(1, int(round(h * s))), max(1, int(round(w * s)))
+        try:
+            import cv2
+            interp = cv2.INTER_AREA if ratio >= 2.0 else cv2.INTER_CUBIC
+            small_lin = cv2.resize(lin, (nw, nh), interpolation=interp)
+        except Exception:
+            R = getattr(Image, "Resampling", Image)
+            filt = R.BOX if ratio >= 2.0 else R.BICUBIC
+            small_lin = np.stack([
+                np.asarray(Image.fromarray(lin[..., c], mode="F").resize((nw, nh), resample=filt), dtype=np.float32)
+                for c in range(3)
+            ], axis=-1)
+    else:
+        small_lin = lin
+    if is_bgr:
+        small_lin = small_lin[..., ::-1]
+    if curve == "linear_prophoto":
+        small_lin = np.einsum("ij,hwj->hwi", _PROPHOTO_TO_SRGB, small_lin)
+    out_curve = "srgb" if curve in ("linear", "linear_prophoto") else curve
+    small_u8 = _encode_oetf_u8(small_lin, out_curve)
+    return Image.fromarray(np.ascontiguousarray(small_u8), "RGB")
+
+
 def inspect_photo(path: str) -> dict:
-    """点选照片时的零解码快览元信息：仅读文件头尺寸与格式分类（<2ms），不触发 rawpy 解马赛克或胶片渲染。"""
+    """点选照片时的零解码快览元信息：仅读文件头尺寸与格式分类（<2ms），不触发 rawpy 解马赛克或像素解压。"""
     p = Path(path)
     suf = p.suffix.lower()
     if suf in engine.RAW_EXT:
@@ -359,10 +520,16 @@ def inspect_photo(path: str) -> dict:
             sz = (0, 0)
     if sz is None:
         try:
-            from PIL import Image, ImageOps
+            if suf in (".heic", ".heif", ".hif"):
+                import pillow_heif
+                pillow_heif.register_heif_opener()
+            from PIL import Image
             with Image.open(p) as im:
-                im2 = ImageOps.exif_transpose(im)
-                sz = im2.size
+                w, h = im.size
+                ori = int(im.getexif().get(274, 1) or 1)
+                if ori in (5, 6, 7, 8):
+                    w, h = h, w
+                sz = (w, h)
         except Exception:                               # noqa: BLE001
             sz = (0, 0)
     if sz and sz[0] > 0:
@@ -372,15 +539,20 @@ def inspect_photo(path: str) -> dict:
             "deferred": True, "card_safe": paths.is_camera_card(p), "export_dir": str(paths.export_dir(str(p)))}
 
 
-def thumbnail(path: str, side: int = 320) -> bytes:
-    """文件列表与 1440P 原片快览缩略图：优先命中磁盘缓存，未命中时走 ImageIO 机内嵌入预览快径，并主动让路给前台点选读图。"""
+def thumbnail(path: str, side: int = 320, subsampling: str | int = "444") -> bytes:
+    """文件列表与 1440P 原片快览缩略图（画质优先模式，支持可选 444 / 422 / 420 色度采样）：
+    · 禁用有损 DCT 降采（draft），全精度解码内嵌或原图；
+    · 按真实色彩空间曲线（sRGB/P3、Adobe RGB、线性 TIFF）在 float32 线性光空间做无负瓣面积积分，再解析式编码 OETF；
+    · 支持 444（默认零色度损失）/ 422 / 420 色度采样并完整保留内嵌或推导的 ICC 色彩配置。"""
     import hashlib
     import io
-    from PIL import Image, ImageOps
+    from PIL import Image
+    from .export import normalize_subsampling
     side = max(160, min(2560, int(side or 320)))
+    sub_key, sub_code = normalize_subsampling(subsampling)
     p = Path(path)
     st = p.stat()
-    key = hashlib.sha1(f"{p.resolve()}|{st.st_size}|{int(st.st_mtime)}|{side}".encode()).hexdigest()[:20]
+    key = hashlib.sha1(f"{p.resolve()}|{st.st_size}|{int(st.st_mtime)}|{side}|hq2-{sub_key}".encode()).hexdigest()[:20]
     cache = paths.THUMB_DIR / f"{key}.jpg"
     if cache.is_file():
         return cache.read_bytes()
@@ -389,26 +561,90 @@ def thumbnail(path: str, side: int = 320) -> bytes:
     with _THUMB_SEM:
         if cache.is_file():
             return cache.read_bytes()
+        icc_bytes: bytes | None = None
+        ori = 1
         im = _quartz_thumbnail(p, side)
-        if im is None and p.suffix.lower() in engine.RAW_EXT:
+        from_quartz = im is not None
+        suf = p.suffix.lower()
+        if im is None and suf in engine.RAW_EXT:
             try:
                 import rawpy
                 with rawpy.imread(str(p)) as raw:
+                    raw_flip = int(getattr(raw.sizes, "flip", 0) or 0)
                     th = raw.extract_thumb()
-                    if th.format == rawpy.ThumbFormat.JPEG:
-                        im = Image.open(io.BytesIO(th.data))
-                    else:
-                        im = Image.fromarray(th.data)
-                im = ImageOps.exif_transpose(im).convert("RGB")
+                if th.format == rawpy.ThumbFormat.JPEG:
+                    with Image.open(io.BytesIO(th.data)) as hdr:
+                        ori = int(hdr.getexif().get(274, 1) or 1)
+                        curve, icc_bytes = _detect_transfer_and_icc(hdr, is_linear_ext=False)
+                    if ori == 1 and raw_flip in (3, 5, 6):
+                        ori = {3: 3, 5: 8, 6: 6}[raw_flip]
+                    try:
+                        import cv2
+                        bgr = cv2.imdecode(np.frombuffer(th.data, dtype=np.uint8), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
+                        if bgr is not None:
+                            im = _hq_downsize_to_pil(bgr, side, is_bgr=True, curve=curve)
+                    except Exception:
+                        pass
+                    if im is None:
+                        with Image.open(io.BytesIO(th.data)) as pil_th:
+                            im = _hq_downsize_to_pil(np.asarray(pil_th.convert("RGB")), side, is_bgr=False, curve=curve)
+                else:
+                    if raw_flip in (3, 5, 6):
+                        ori = {3: 3, 5: 8, 6: 6}[raw_flip]
+                    im = _hq_downsize_to_pil(np.asarray(th.data), side, is_bgr=False, curve="srgb")
+                im = _apply_exif_orientation_pil(im, ori)
             except Exception:
                 im = None
         if im is None:
-            im = Image.open(p)
-            im.draft("RGB", (side * 2, side * 2))
-            im = ImageOps.exif_transpose(im).convert("RGB")
-        im.thumbnail((side, side))
+            if suf in (".heic", ".heif", ".hif"):
+                import pillow_heif
+                pillow_heif.register_heif_opener()
+            is_lin = suf in engine.LINEAR_EXT
+            if suf == ".exr":
+                try:
+                    import OpenImageIO as oiio
+                    inp = oiio.ImageInput.open(str(p))
+                    if inp is not None:
+                        px = np.asarray(inp.read_image("float"), dtype=np.float32)
+                        inp.close()
+                        if px.ndim == 2:
+                            px = np.stack([px, px, px], axis=-1)
+                        im = _hq_downsize_to_pil(px[..., :3], side, is_bgr=False, curve="linear_prophoto")
+                except Exception:
+                    im = None
+            if im is None:
+                with Image.open(p) as src_im:
+                    ori = int(src_im.getexif().get(274, 1) or 1)
+                    curve, icc_bytes = _detect_transfer_and_icc(src_im, is_linear_ext=is_lin)
+                    if suf in (".jpg", ".jpeg") and src_im.mode == "RGB":
+                        try:
+                            import cv2
+                            bgr = cv2.imdecode(np.fromfile(str(p), dtype=np.uint8), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
+                            if bgr is not None:
+                                im = _hq_downsize_to_pil(bgr, side, is_bgr=True, curve=curve)
+                        except Exception:
+                            pass
+                    if im is None:
+                        if src_im.mode in ("I;16", "I;16B", "I;16L", "F"):
+                            arr = np.asarray(src_im)
+                            arr = np.stack([arr, arr, arr], axis=-1)
+                        elif src_im.mode == "RGB":
+                            arr = np.asarray(src_im)
+                        else:
+                            # 调色板 P、CMYK、RGBA、YCbCr、LAB、L 一律先经 Pillow 正确转 RGB，避免索引值当灰度或 CMYK 通道截断反色
+                            arr = np.asarray(src_im.convert("RGB"))
+                        im = _hq_downsize_to_pil(arr, side, is_bgr=False, curve=curve)
+                if curve == "linear_prophoto":
+                    icc_bytes = None
+                im = _apply_exif_orientation_pil(im, ori)
+        elif from_quartz and max(im.size) > side:
+            resample = getattr(getattr(Image, "Resampling", Image), "LANCZOS")
+            im.thumbnail((side, side), resample=resample, reducing_gap=None)
         b = io.BytesIO()
-        im.save(b, "JPEG", quality=88 if side >= 1200 else 82)
+        save_kw = {"quality": 96 if side >= 1000 else 92, "subsampling": sub_code, "optimize": True}
+        if icc_bytes:
+            save_kw["icc_profile"] = icc_bytes
+        im.save(b, "JPEG", **save_kw)
         data = b.getvalue()
         try:
             paths.THUMB_DIR.mkdir(parents=True, exist_ok=True)
@@ -708,12 +944,14 @@ class Exporter:
             threading.Thread(target=self._computer, daemon=True, name="film-compute").start()
             threading.Thread(target=self._writer, daemon=True, name="film-write").start()
 
-    def add(self, path: str, s: dict, fmt: str = "jpeg", long_edge: int = 0, space: str = "") -> dict:
+    def add(self, path: str, s: dict, fmt: str = "jpeg", long_edge: int = 0, space: str = "",
+            subsampling: str | int = "444") -> dict:
         from . import export
         s = engine.normalize(s)
         fmt, space = export.normalize(fmt, space)
+        sub_key, _ = export.normalize_subsampling(subsampling)
         job = {"id": f"{int(time.time() * 1000)}", "path": path, "name": Path(path).name, "settings": s,
-               "fmt": fmt, "space": space, "long_edge": int(long_edge or 0),
+               "fmt": fmt, "space": space, "subsampling": sub_key, "long_edge": int(long_edge or 0),
                "state": "waiting", "stage": "", "out": "", "error": "", "seconds": 0, "label": engine.describe(s),
                "backend": "", "times": {}, "decode": "", "tier": engine.TIERS[s["tier"]]["label"]}
         with self.lock:
@@ -760,7 +998,8 @@ class Exporter:
         while dest.exists():
             dest = dest.with_name(f"{base}-{n}{ext}")
             n += 1
-        dest = engine.save_output(out, job["path"], dest, job["fmt"], job["space"])
+        dest = engine.save_output(out, job["path"], dest, job["fmt"], job["space"],
+                                  subsampling=job.get("subsampling", "444"))
         save_record(job["path"], job["settings"])
         job["times"]["write"] = round(time.time() - t, 2)
         job.update(state="done", stage="完成", out=str(dest), card_safe=paths.is_camera_card(job["path"]))

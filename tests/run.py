@@ -15,10 +15,23 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 
 
+def _real_python() -> str:
+    if os.name == "nt":
+        for cand in (ROOT / ".venv" / "Scripts" / "python.exe", ROOT.parent / ".venv" / "Scripts" / "python.exe"):
+            if cand.is_file():
+                return str(cand)
+    else:
+        cand = ROOT / ".venv" / "bin" / "python"
+        if cand.is_file():
+            return str(cand)
+    return sys.executable
+
+
 def main() -> int:
     real = "--real" in sys.argv
-    py = str(ROOT / ".venv" / "bin" / "python") if real else sys.executable
-    env = dict(os.environ, HOME=tempfile.mkdtemp(prefix="film-home-"), PHOTO_CULL_NO_BROWSER="1",
+    py = _real_python() if real else sys.executable
+    tmp_home = tempfile.mkdtemp(prefix="film-home-")
+    env = dict(os.environ, HOME=tmp_home, USERPROFILE=tmp_home, PHOTO_CULL_NO_BROWSER="1",
                PYTHONPATH=os.pathsep.join([str(ROOT)] + ([] if real else [str(HERE / "stub")])),
                FILM_TEST_REAL="1" if real else "")
     bad = 0

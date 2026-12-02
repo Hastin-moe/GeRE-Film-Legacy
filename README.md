@@ -1,8 +1,8 @@
 # Photo-cull-GeRE-film (Film Lab · `1.0-beta-GeRE`)
 
-Physically based spectral film development for digital photography, powered by **[`spektrafilm`](https://github.com/andreavolpato/spektrafilm)** and accelerated on **Apple Silicon Metal GPU (`MLX`)**.
+Physically based spectral film development for digital photography, powered by **[`spektrafilm`](https://github.com/andreavolpato/spektrafilm)** and accelerated on **Apple Silicon Metal GPU (`MLX`)** and **Windows 11 NVIDIA CUDA GPU (`CuPy`)**.
 
-`Photo-cull-GeRE-film` (`photo_cull_film`, version **`1.0-beta-GeRE`**) is an independent **GNU GPL v3.0** program and standalone macOS app (**`PhotoCullFilm.app`**). It runs standalone in any browser or integrates seamlessly with **[`PhotocullGeRE`](https://github.com/Hastin-moe/Photo-cull-GeRE)** over the open **Protocol v1.1** (`127.0.0.1` HTTP + `plugin-manifest.json`, strictly process-isolated with zero shared code). Prebuilt macOS Apple Silicon releases (`PhotocullGeRE.app` + `PhotoCullFilm.app`) are published on **[`PhotocullGeRE Releases`](https://github.com/Hastin-moe/Photo-cull-GeRE/releases/tag/Pre-A-GeRE-G2)**.
+`Photo-cull-GeRE-film` (`photo_cull_film`, version **`1.0-beta-GeRE`**) is an independent **GNU GPL v3.0** program and standalone app (**`PhotoCullFilm.app`** on macOS; **`PhotoCullFilm.exe` / `Launch-Film-Lab.bat`** on Windows). It runs standalone in any browser or integrates seamlessly with **[`PhotocullGeRE` (macOS)](https://github.com/Hastin-moe/Photo-cull-GeRE)** and **[`PhotocullGeRE for Windows`](https://github.com/Hastin-moe/Photo-cull-GeRE-for-win-release)** over the open **Protocol v1.1** (`127.0.0.1` HTTP + `plugin-manifest.json`, strictly process-isolated with zero shared code). Prebuilt macOS Apple Silicon releases (`PhotocullGeRE.app` + `PhotoCullFilm.app`) are published on **[`PhotocullGeRE Releases`](https://github.com/Hastin-moe/Photo-cull-GeRE/releases/tag/Pre-A-GeRE-G2)**; Windows 11 + NVIDIA CUDA architecture & real-media benchmarks live in **[`Photo-cull-GeRE-for-win-release`](https://github.com/Hastin-moe/Photo-cull-GeRE-for-win-release)**.
 
 > **Attribution — Spectral Film Modeling Powered by `spektrafilm`**:
 > All physical film and paper spectral modeling — negative sensitometry, DIR couplers, emulsion grain statistics, halation, RA-4 / cine print enlarger projection, and scanner color science — is powered by **[spektrafilm](https://github.com/andreavolpato/spektrafilm)** by **Andrea Volpato** (KTH Royal Institute of Technology, Sweden; `GPL-3.0-or-later`, spectral datasets `CC BY-SA 4.0`). `spektrafilm` is installed cleanly from its upstream repository at pinned commit `3bb2c2d` without modifying upstream code. See [LICENSE](LICENSE), [licenses/SPEKTRAFILM_LICENSE.txt](licenses/SPEKTRAFILM_LICENSE.txt), and [licenses/spektrafilm-CITATION.cff](licenses/spektrafilm-CITATION.cff).
@@ -62,6 +62,42 @@ Double-click **`Build-Mac-App.command`** or run:
 ```bash
 .venv/bin/python tools/build_mac_app.py
 ```
+
+---
+
+## Windows 11 + NVIDIA CUDA (`win-cuda-port`)
+
+The `win-cuda-port` branch brings full native **Windows 11 (`x86_64`) + NVIDIA RTX CUDA (`CuPy`)** parity alongside macOS Apple Silicon (`MLX`):
+
+- **Unified Metal / CUDA Facade (`accel/xp.py`)**: Dispatches transparently between Apple Silicon `MLX` and NVIDIA `CuPy`, with 1:1 NVRTC CUDA `RawKernel` ports for modal IIR Gaussian blur, counter-based Poisson/emulsion grain, and 2-scale à-trous RAW chroma NR, plus `cuFFT` optical diffusion (`53/53` `--real` parity tests passed on RTX 4090; 60.4 MP `.DNG` full spectral export in `4.22 s`).
+- **Selectable Chroma Subsampling (`4:4:4 / 4:2:2 / 4:2:0`)**: Configurable in both 1440P preview and JPEG / 10-bit HEIF export (`4:4:4` default for highest chroma fidelity, `4:2:2` / `4:2:0` selectable in the 5-language UI).
+- **Audited Minimum-Loss Linear-Light Preview & Zero-Decode Inspect**: Full-res decode with exact `ImageCms.getProfileDescription()` ICC decoding (`sRGB`/`P3`, Adobe RGB `γ=563/256`, ProPhoto/ROMM `γ=1.8`, linear ProPhoto `.tiff`/`.exr` via `OpenImageIO` + Bradford matrix), ratio-adaptive linear resize (`INTER_AREA`/`BOX` vs `INTER_CUBIC`/`BICUBIC`), analytical `float32` OETF, bit-exact EXIF orientation (`1..8`), and header-only `inspect_photo` (`0.32 ms` on 50 MP `.JPG`).
+- **Windows Host Polish**: `psutil` + Win32 `GlobalMemoryStatusEx` RAM/VRAM detection, Win32 `GetVolumeInformationW` `DCIM` volume labels, STA PowerShell folder dialog, `Launch-Film-Lab.bat`, `Run-Selftest-Win.bat`, and `tools/build_win_app.py`.
+
+### Quick Start (Windows 11 + NVIDIA RTX)
+```powershell
+# Launch Film Lab in browser (or auto-discovered by PhotocullGeRE for Windows over Protocol v1.1)
+.\Launch-Film-Lab.bat
+
+# Run 8-point Windows + CUDA self-test
+.\Run-Selftest-Win.bat
+
+# Run full stub + real-hardware CUDA test suites
+.venv\Scripts\python.exe tests\run.py
+.venv\Scripts\python.exe tests\run.py --real
+```
+
+---
+
+## Ecosystem & Related Repositories
+
+| Repository | Platform / Role | Visibility | License |
+| --- | --- | :-: | :-: |
+| **[`Hastin-moe/Photo-cull-GeRE-film`](https://github.com/Hastin-moe/Photo-cull-GeRE-film)** *(this repo)* | Independent Spectral Film Lab (`MLX` Metal + [`win-cuda-port`](https://github.com/Hastin-moe/Photo-cull-GeRE-film/tree/win-cuda-port) NVIDIA CUDA) | Public | **GPLv3** |
+| **[`Hastin-moe/Photo-cull-GeRE`](https://github.com/Hastin-moe/Photo-cull-GeRE)** | Flagship macOS Apple Silicon host docs & Pre-A releases | Public | Proprietary |
+| **[`Hastin-moe/Photo-cull-GeRE-for-win-release`](https://github.com/Hastin-moe/Photo-cull-GeRE-for-win-release)** | Windows 11 + CUDA host docs, multi-camera benchmarks & releases | Public | Proprietary |
+| **[`Hastin-moe/Photo-cull-GeRE-for-win-srs`](https://github.com/Hastin-moe/Photo-cull-GeRE-for-win-srs)** | Windows 11 host compatibility layer & CUDA darkroom source | Private | Proprietary |
+| `Hastin-moe/Photo-cull-GeRE-src` | macOS Apple Silicon main-app source | Private | Proprietary |
 
 ### Headless CLI
 ```bash

@@ -170,6 +170,8 @@ class DiskCache:
         """写入（覆盖同键）。写之前先腾地方；放不下（数组比可用上限还大）就不写。"""
         if not self.enabled:
             return False
+        if hasattr(arr, "get") and not isinstance(arr, np.ndarray):
+            arr = arr.get()
         arr = np.asarray(arr)
         need = int(arr.nbytes) + 4096
         with self._lock:

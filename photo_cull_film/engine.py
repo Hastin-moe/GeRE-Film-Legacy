@@ -274,12 +274,12 @@ def _fast_lens_correction(rfp, rgb: np.ndarray, exif_metadata) -> np.ndarray:
     global _LENSFUN_DB
     if not getattr(exif_metadata, "lens_model", "").strip():
         return rgb
-    if backend_choice() != "metal":
+    if not is_gpu_backend(backend_choice()):
         out, _ = rfp._apply_lens_correction(rgb, exif_metadata)
         return out
     try:
         import lensfunpy
-        import mlx.core as mx
+        from .accel import xp as mx
         with _CACHE_LOCK:
             if _LENSFUN_DB is None:
                 _LENSFUN_DB = lensfunpy.Database()
@@ -359,7 +359,7 @@ def _fast_lens_correction(rfp, rgb: np.ndarray, exif_metadata) -> np.ndarray:
                 ch_list.append(val)
             band_out = mx.stack(ch_list, axis=-1)
             mx.eval(band_out)
-            out[y_start:y_end] = np.asarray(band_out)
+            out[y_start:y_end] = mx.to_numpy(band_out)
         del g_src, flat
         return out
     except Exception:                                   # noqa: BLE001
@@ -508,9 +508,9 @@ def downsize(img: np.ndarray, side: int) -> np.ndarray:
     h, w = img.shape[:2]
     if max(h, w) <= side:
         return img
-    if backend_choice() == "metal" and img.ndim == 3 and img.shape[2] == 3:
+    if is_gpu_backend(backend_choice()) and img.ndim == 3 and img.shape[2] == 3:
         try:
-            import mlx.core as mx
+            from .accel import xp as mx
             s = side / max(h, w)
             nh, nw = max(1, int(h * s)), max(1, int(w * s))
             g = mx.array(np.ascontiguousarray(img, dtype=np.float32))
@@ -528,7 +528,7 @@ def downsize(img: np.ndarray, side: int) -> np.ndarray:
             out = ((flat[y0[:, None] * w + x0[None, :]] * (1.0 - wx) + flat[y0[:, None] * w + x1[None, :]] * wx) * (1.0 - wy)
                    + (flat[y1[:, None] * w + x0[None, :]] * (1.0 - wx) + flat[y1[:, None] * w + x1[None, :]] * wx) * wy)
             mx.eval(out)
-            return np.asarray(out, dtype=np.float32)
+            return mx.to_numpy(out, dtype=np.float32)
         except Exception:                               # noqa: BLE001
             pass
     from spektrafilm.utils.preview import resize_for_preview
@@ -593,17 +593,21 @@ DIFFUSION_LABELS = {"glimmerglass": "Glimmerglass（细腻，几乎不损失清�
 _GPU_BROKEN = {"error": ""}       # GPU 出过错（例如 Metal 内核编译失败）就在本次运行里改用 CPU，避免反复失败
 
 
+def is_gpu_backend(name: str) -> bool:
+    return name in ("metal", "cuda")
+
+
 def backend_choice() -> str:
-    """当前要用的后端：metal / cpu。环境变量 PHOTO_CULL_FILM_BACKEND 可强制（测试、排查问题用）。"""
-    env = os.environ.get("PHOTO_CULL_FILM_BACKEND", "")
-    if env in ("cpu", "metal"):
+    """当前要用的后端：metal / cuda / cpu。环境变量 PHOTO_CULL_FILM_BACKEND 可强制（测试、排查问题用）。"""
+    env = os.environ.get("PHOTO_CULL_FILM_BACKEND", "").strip().lower()
+    if env in ("cpu", "metal", "cuda"):
         return env
     if _GPU_BROKEN["error"]:
         return "cpu"
     try:
         from .accel import hw
         return hw.config()["derived"]["backend"]
-    except Exception:                                  # 没装 MLX（Intel Mac、Windows、测试替身）
+    except Exception:                                  # 没装 GPU 运行时（测试替身等）
         return "cpu"
 
 
@@ -635,12 +639,13 @@ def make_simulator(params, big: bool = False, tier_backend: str = "gpu", grain_m
       metal  GPU 版（accel.gpu_sim.GpuSimulator）
       cpu    spektrafilm 原版；导出大图时（big）用多进程分条版 accel.cpu_tiled（结果和原版逐位相同）
     tier_backend="reference"（暗房档）导出时一律用原版 float64，不用 GPU。"""
-    if backend_choice() == "metal" and not (tier_backend == "reference" and big):
+    be = backend_choice()
+    if is_gpu_backend(be) and not (tier_backend == "reference" and big):
         try:
             from .accel.gpu_sim import GpuSimulator, Unsupported
             try:
                 return GpuSimulator(params, band_px=band_px(), grain_model=grain_model, fast_lut=fast_lut,
-                                    grain_chroma=grain_chroma, luma_sharpen=luma_sharpen), "metal"
+                                    grain_chroma=grain_chroma, luma_sharpen=luma_sharpen), be
             except Unsupported:
                 pass
         except Exception as e:                         # noqa: BLE001
@@ -738,9 +743,9 @@ class Renderer:
                 self._key = key
             try:
                 out = self._run_staged(img, s, preview_grain, src_token) if (preview and src_token is not None
-                                                                               and self.backend == "metal") else self._run(img)
+                                                                               and is_gpu_backend(self.backend)) else self._run(img)
             except Exception as e:                     # noqa: BLE001
-                if self.backend != "metal":
+                if not is_gpu_backend(self.backend):
                     raise
                 _GPU_BROKEN["error"] = f"{type(e).__name__}: {e}"
                 print("GPU 渲染出错，改用 CPU（spektrafilm 原版）：", _GPU_BROKEN["error"], flush=True)
@@ -781,7 +786,7 @@ class Renderer:
 
     def _run(self, img):
         self.last_staged = False
-        if self.backend == "metal":
+        if is_gpu_backend(self.backend):
             return self._sim.process(np.asarray(img, dtype=np.float32))
         return self._sim.process(np.asarray(img, dtype=np.float64))
 
@@ -862,9 +867,10 @@ class Viewer:
         return self._src[1]
 
     def _write_later(self, dc, key: str, arr):
-        """后台写磁盘缓存（不耽误这次显示）。arr 可以是 numpy 或 mx 数组：mx 数组在这里（调用线程）先转成 numpy
-        （已算好的数组是零拷贝视图），后台线程只做写文件，不碰 GPU。"""
-        data = np.asarray(arr)
+        """后台写磁盘缓存（不耽误这次显示）。arr 可以是 numpy 或 GPU 数组：在这里（调用线程）先转成 numpy，
+        后台线程只做写文件，不碰 GPU。"""
+        from .accel import xp as mx
+        data = mx.to_numpy(arr)
         if data.dtype != np.float32:
             data = data.astype(np.float32)
 
@@ -917,7 +923,7 @@ class Viewer:
         if self._sim is None or self._sim[0] != key:
             sim, be = make_simulator(build_params(s), big=False, grain_model=ns["grain_model"], fast_lut=fast_lut_on(ns),
                                      grain_chroma=gc, luma_sharpen=ls)
-            if be != "metal":
+            if not is_gpu_backend(be):
                 sim, be = make_simulator(build_params(s), big=True, grain_model=ns["grain_model"],
                                          grain_chroma=gc, luma_sharpen=ls)
             self._sim = (key, sim, be)
@@ -941,7 +947,7 @@ class Viewer:
             reused = "clean"
             t1 = time.time()
             try:
-                if be == "metal":
+                if is_gpu_backend(be):
                     clean, how = self._clean_for(path, s, sim, img)
                     reused = {"memory": "clean", "disk": "disk", "computed": ""}[how]
                     t_clean = time.time() - t1
@@ -958,7 +964,7 @@ class Viewer:
                 t_clean = time.time() - t1
                 out = self._full[2][y0:y1, x0:x1]
             except Exception as e:                    # noqa: BLE001  GPU 出错：这次运行改用 CPU 整张渲染
-                if be != "metal":
+                if not is_gpu_backend(be):
                     raise
                 _GPU_BROKEN["error"] = f"{type(e).__name__}: {e}"
                 print("放大查看 GPU 出错，改用 CPU：", _GPU_BROKEN["error"], flush=True)
@@ -1000,9 +1006,10 @@ class Viewer:
             sim, be = self._simulator(s)
             H, W = img.shape[:2]
             how = ""
-            if be == "metal":
+            if is_gpu_backend(be):
+                from .accel import xp as mx
                 clean, how = self._clean_for(path, s, sim, img)
-                c = clean if not isinstance(clean, np.ndarray) else __import__("mlx.core", fromlist=["x"]).array(
+                c = clean if not isinstance(clean, np.ndarray) else mx.array(
                     np.ascontiguousarray(clean, dtype=np.float32))
                 cmy = sim.apply_grain_stage(c, (H, W))
                 out = sim.process_from_film(cmy, (H, W))
@@ -1015,7 +1022,7 @@ class Viewer:
             q = (np.clip(np.nan_to_num(np.asarray(out, dtype=np.float32)), 0.0, 1.0) * 65535.0 + 0.5).astype(np.uint16)
             del out
             self._dev = (sk, fk, q)
-            if be == "metal":
+            if is_gpu_backend(be):
                 try:
                     from .accel import hw
                     hw.clear_gpu_cache()
@@ -1067,19 +1074,23 @@ class _UseFull(Exception):
     pass
 
 
-def to_jpeg_bytes(rgb01: np.ndarray, quality: int = 88) -> bytes:
+def to_jpeg_bytes(rgb01: np.ndarray, quality: int = 88, subsampling: str | int = "444") -> bytes:
     import io
     from PIL import Image
+    from .export import normalize_subsampling
+    _, sub_code = normalize_subsampling(subsampling)
     b = io.BytesIO()
-    Image.fromarray((rgb01 * 255 + 0.5).astype(np.uint8)).save(b, "JPEG", quality=quality)
+    Image.fromarray((np.clip(rgb01, 0.0, 1.0) * 255 + 0.5).astype(np.uint8)).save(
+        b, "JPEG", quality=quality, subsampling=sub_code)
     return b.getvalue()
 
 
-def save_output(rgb01: np.ndarray, src_path: str, out_path: Path, fmt: str = "jpeg", space: str = "srgb") -> Path:
+def save_output(rgb01: np.ndarray, src_path: str, out_path: Path, fmt: str = "jpeg", space: str = "srgb",
+                subsampling: str | int = "444") -> Path:
     """存成品（见 export.py）：JPEG／HEIF／HDR HEIF，嵌入色彩空间配置，带上原图的 EXIF。返回实际路径。
     旧的 fmt="tiff"（0.3.0 起去掉）按 JPEG 存。"""
     from . import export
-    return export.save(rgb01, src_path, out_path, "jpeg" if fmt == "tiff" else fmt, space)
+    return export.save(rgb01, src_path, out_path, "jpeg" if fmt == "tiff" else fmt, space, subsampling=subsampling)
 
 
 def describe(s: dict) -> str:
