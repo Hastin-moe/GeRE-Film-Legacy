@@ -563,9 +563,9 @@ def thumbnail(path: str, side: int = 320, subsampling: str | int = "444") -> byt
             return cache.read_bytes()
         icc_bytes: bytes | None = None
         ori = 1
-        im = _quartz_thumbnail(p, side)
-        from_quartz = im is not None
         suf = p.suffix.lower()
+        im = _quartz_thumbnail(p, side) if (suf in engine.RAW_EXT or suf in (".heic", ".heif", ".hif")) else None
+        from_quartz = im is not None
         if im is None and suf in engine.RAW_EXT:
             try:
                 import rawpy

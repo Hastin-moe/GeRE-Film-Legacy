@@ -4,6 +4,15 @@ Dates are in Asia/Shanghai (`UTC+8`).
 
 ---
 
+## `1.0-beta-GeRE-win` (2026-12-02 – 2026-12-06 · Branch `win-cuda-port`)
+
+- **Cross-Platform Thumbnail ICC & CMYK Fidelity Fix (`2026-12-02` – `2026-12-06`)**:
+  - Restricted macOS `_quartz_thumbnail()` in `photo_cull_film/session.py` strictly to `RAW_EXT` and `.heic/.heif/.hif` so `.jpg/.png/.tiff` thumbnails consistently use curve-aware `float32` linear-light area downsampling with intact embedded and `EXIF ColorSpace=2` Adobe RGB ICC profiles (`30/30` stub + `54/54` `--real` parity tests passed).
+- **Windows 11 + NVIDIA CUDA Port & `4:4:4 / 4:2:2 / 4:2:0` Chroma Subsampling (`2026-12-02`)**:
+  - Unified Metal / CuPy CUDA backend (`accel/xp.py`), 3 custom NVRTC CUDA `RawKernel`s (`pcf_iir_cols`, `pcf_poisson` / `pcf_emulsion`, `pcf_chroma_bilateral_1d`), `cuFFT` diffusion, selectable `444/422/420` JPEG & HEIF chroma subsampling, curve-aware linear-light preview scaling, and Windows PyInstaller packaging (`tools/build_win_app.py`).
+
+---
+
 ## `1.0-beta-GeRE` (2026-11-24 – 2026-11-29)
 
 - **Standalone `PhotoCullFilm.app` Bundle & Loupe Viewer `WKWebView` Fix (2026-11-29)**:
